@@ -68,6 +68,7 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
 
 @Composable
 private fun CircuitRow(vm: AppViewModel, c: Circuit, onMenu: () -> Unit) {
+    @Suppress("ProduceStateDoesNotAssignValue")
     val stats by produceState<TrackStats?>(null, c.id, c.updatedAt) { value = withContext(Dispatchers.Default) { c.stats() } }
     Card(Modifier.fillMaxWidth().clickable { vm.openDetail(c) }, colors = CardDefaults.cardColors(containerColor = Panel)) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -78,7 +78,8 @@ class Generator(private val fullGraph: RoadGraph) {
         val rnd = Random(params.seed)
 
         val starts = graph.nodes.values.filter { graph.degree(it.id) >= 2 }
-            .sortedByDescending { graph.degree(it.id) + rnd.nextDouble() }
+            .map { it to graph.degree(it.id) + rnd.nextDouble() }   // key drawn once per node (a random key inside the comparator breaks sorting)
+            .sortedByDescending { it.second }.map { it.first }
         val found = HashMap<Set<Int>, List<Arc>>()
         val maxRaw = 1500
         var si = 0

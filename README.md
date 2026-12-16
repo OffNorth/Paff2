@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.1.9.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.1.10.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -151,3 +151,7 @@ Données routières © contributeurs OpenStreetMap, sous licence ODbL ; l'attrib
 Bouton « Relief 3D réel » dans le détail d'un circuit : télécharge les tuiles d'altitude Terrarium (AWS Open Data, SRTM/…, sans clé), construit un maillage 80×80 et le rend en 3D (orbite au doigt, pincer pour zoomer, exagération verticale réglable). Le tracé est plaqué sur le terrain. Limites assumées : résolution réelle affichée (≈ 5–40 m/px selon le zoom), pas de ponts/remblais, et si des tuiles manquent le relief est refusé plutôt qu'inventé. Ce n'est **pas** encore une map jouable BeamNG (export intermédiaire seulement). Non testé sur appareil ; le rendu a été vérifié sur une image générée par les tests (`TF_RENDER=fichier.png`).
 
 Depuis v0.1.7 : « Simuler 3D » sur chaque circuit candidat du générateur ouvre ce relief avant enregistrement (bouton « Enregistrer ce circuit » inclus).
+
+## Back-test (v0.1.10)
+
+`StressTests` (core) : 420 circuits générés (3 tailles de réseau × 7 types × 4 graines) vérifiés un par un (boucle fermée, arcs enchaînés sur routes réelles, sens uniques respectés, pas de tronçon répété, bornes de longueur/rayon, jamais de pont, aucun saut artificiel) ; 400 tracés aléatoires dans l'analyseur (doublons, NaN, altitudes partielles) ; 60 circuits aléatoires exportés puis relus (GPX/KML via parseur XML, GeoJSON, ZIP BeamNG sans chemin dangereux) ; 2000 cas géodésiques. Ce back-test a révélé un vrai bug (tri avec clé aléatoire → crash « Comparison method violates its general contract » du générateur), corrigé. Lint Android : 0 erreur. Non couvert : exécution sur appareil et réseau Overpass réel.

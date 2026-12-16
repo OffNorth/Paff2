@@ -31,6 +31,7 @@ fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: Stri
 fun EditorScreen(vm: AppViewModel) {
     var showConfig by remember { mutableStateOf(false) }
     val version = vm.editorVersion
+    @Suppress("ProduceStateDoesNotAssignValue")  // faux positif : value est assigné ci-dessous
     val stats by produceState<TrackStats?>(null, version, vm.draftConfig) {
         val c = vm.draftCircuit()
         value = if (c == null) null else withContext(Dispatchers.Default) { c.stats() }
