@@ -63,9 +63,9 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
                 val haveTerrain = vm.beamTerrain?.first == c.id
                 OutlinedButton({ vm.fetchBeamTerrain(c) }, enabled = !vm.beamBusy && !haveTerrain) {
                     if (vm.beamBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Terrain, null)
-                    Spacer(Modifier.width(6.dp)); Text(if (haveTerrain) "Heightmap réel inclus dans BeamNG ✓" else "BeamNG : inclure un heightmap réel (réseau)")
+                    Spacer(Modifier.width(6.dp)); Text(if (haveTerrain) "Relief + bâtiments inclus dans BeamNG ✓" else "BeamNG : inclure relief + bâtiments OSM (réseau)")
                 }
-                Text("BeamNG : export intermédiaire (axe, DecalRoad, emprise terrain, heightmap 16 bits si demandé). Ce n'est pas une map jouable ; voir README_BEAMNG.txt dans l'archive.",
+                Text("BeamNG : export intermédiaire (axe, DecalRoad, emprise terrain, heightmap 16 bits et volumes de bâtiments si demandés ; les assets BeamNG — arbres, bâtiments du jeu — ne sont pas utilisés : voir asset_mapping.template.json). Ce n'est pas une map jouable ; voir README_BEAMNG.txt dans l'archive.",
                     style = MaterialTheme.typography.labelSmall, color = Muted)
             }
         })

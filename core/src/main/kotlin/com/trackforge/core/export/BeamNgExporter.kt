@@ -25,7 +25,10 @@ object BeamNgExporter {
     fun slug(name: String) = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "circuit" }
 
     /** [terrain] (real elevation data) adds a 16-bit heightmap covering exactly the exported terrain box. */
-    fun export(c: Circuit, terrain: com.trackforge.core.terrain.HeightField? = null, heightmapSize: Int = 1024): Map<String, ByteArray> {
+    fun export(
+        c: Circuit, terrain: com.trackforge.core.terrain.HeightField? = null, heightmapSize: Int = 1024,
+        features: com.trackforge.core.osm.OsmFeatures? = null,
+    ): Map<String, ByteArray> {
         val pts = c.pathForExport()
         require(pts.size >= 3) { "Circuit trop court" }
         val bbox = BBox.of(pts)
@@ -89,7 +92,9 @@ object BeamNgExporter {
                 put("note", "Hauteur = minHeightM + valeur/65535 × heightScaleM. Résolution réelle des données = sourceResolutionMetersPerPixel ; le ré-échantillonnage ne crée pas de détail.")
             }))
         }
+        if (features != null) addScenery(files, root, features, loc, terrain, hm?.minH)
         val missing = buildJsonArray {
+            if (features != null) add("décor : remplacer les volumes data/buildings.obj par les assets du jeu (noms à renseigner dans data/asset_mapping.template.json) ; arbres non générés")
             if (hm == null) add("terrain (.ter) / heightmap") else add("terrain (.ter) : importer data/heightmap_16bit.png dans le World Editor (non fait ici)"); add("materials & textures"); add("spawn point / playable level validation")
             if (ele == null) add("elevation of the track")
         }
@@ -111,6 +116,8 @@ object BeamNgExporter {
               data/centerline_local.csv     axe de piste en mètres (x=est, y=nord, z=haut) + largeur
               data/centerline.geojson       géométrie complète (WGS84) avec métadonnées
               data/terrain_request.json     emprise à télécharger dans un MNT pour fabriquer le heightmap
+              data/buildings.obj            (si présent) bâtiments extrudés OSM + scenery_placements.json (positions, hauteurs, bois, eau)
+              data/asset_mapping.template.json  à compléter avec les noms d'assets de votre BeamNG (non devinés)
               data/heightmap_16bit.png      (si présent) heightmap 16 bits réel + data/heightmap.json (échelle, emprise)
               levels/$id/                   squelette de niveau : info.json + DecalRoad (items.level.json)
               manifest.json                 état de l'export et éléments manquants
@@ -127,6 +134,57 @@ object BeamNgExporter {
                  à partir de data/centerline_local.csv.
         """.trimIndent() + "\n")
         return files
+    }
+
+    /**
+     * Scenery from OSM: extruded building volumes (OBJ, local metres), exact placements (centroid, footprint, height) and woods/water polygons.
+     * BeamNG's own assets (building shapes, trees, road materials) are NOT referenced: their names can't be verified outside the game,
+     * so [asset_mapping.template.json] is left for the user to fill from their installation.
+     */
+    private fun addScenery(
+        files: MutableMap<String, ByteArray>, root: String, f: com.trackforge.core.osm.OsmFeatures, loc: Geo.Local,
+        terrain: com.trackforge.core.terrain.HeightField?, hmMin: Double?,
+    ) {
+        fun fmt(d: Double) = String.format(Locale.US, "%.3f", d)
+        fun ground(x: Double, y: Double): Double {
+            val ll = loc.toLatLon(x, y)
+            return (terrain?.sample(ll.lat, ll.lon) ?: return 0.0) - (hmMin ?: 0.0)
+        }
+        val obj = StringBuilder("# TrackForge — volumes de bâtiments extrudés depuis OSM (mètres locaux : x=est, y=nord, z=haut)\n# Toits plats ; hauteurs estimées signalées dans placements.json\n")
+        var vBase = 1
+        val placements = buildJsonArray {
+            for (b in f.buildings) {
+                val ring = b.footprint.map { loc.x(it) to loc.y(it) }.let { if (com.trackforge.core.osm.Poly.area2(it) < 0) it.reversed() else it }
+                if (ring.size < 3 || com.trackforge.core.osm.Poly.absArea(ring) < 4.0) continue
+                val gz = ring.map { ground(it.first, it.second) }
+                val top = gz.min() + b.heightM
+                obj.append("o building_${b.id}\n")
+                ring.forEachIndexed { i, p -> obj.append("v ${fmt(p.first)} ${fmt(p.second)} ${fmt(gz[i])}\n") }
+                ring.forEach { p -> obj.append("v ${fmt(p.first)} ${fmt(p.second)} ${fmt(top)}\n") }
+                val m = ring.size
+                for (k in 0 until m) { val k1 = (k + 1) % m; obj.append("f ${vBase + k} ${vBase + k1} ${vBase + m + k1} ${vBase + m + k}\n") }
+                for (t in com.trackforge.core.osm.Poly.triangulate(ring)) obj.append("f ${vBase + m + t[0]} ${vBase + m + t[1]} ${vBase + m + t[2]}\n")
+                vBase += 2 * m
+                add(buildJsonObject {
+                    put("osmWayId", b.id); put("kind", b.kind)
+                    put("centroid", buildJsonArray { add(ring.map { it.first }.average()); add(ring.map { it.second }.average()); add(gz.average()) })
+                    put("heightM", b.heightM); put("heightKnown", b.heightKnown)
+                    put("footprint", buildJsonArray { ring.forEach { add(buildJsonArray { add(it.first); add(it.second) }) } })
+                })
+            }
+        }
+        files["$root/data/buildings.obj"] = obj.toString().toByteArray(Charsets.UTF_8)
+        fun polys(kind: com.trackforge.core.osm.AreaKind) = buildJsonArray {
+            f.areas.filter { it.kind == kind }.forEach { a -> add(buildJsonArray { a.ring.forEach { add(buildJsonArray { add(loc.x(it)); add(loc.y(it)) }) } }) }
+        }
+        files["$root/data/scenery_placements.json"] = prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("note", "Source OSM. Hauteur 'heightKnown=false' = estimée (6 m), jamais mesurée. Relations multipolygones (grands lacs/forêts, cours intérieures) absentes.")
+            put("buildings", placements); put("woods", polys(com.trackforge.core.osm.AreaKind.WOOD)); put("water", polys(com.trackforge.core.osm.AreaKind.WATER))
+        }).toByteArray(Charsets.UTF_8)
+        files["$root/data/asset_mapping.template.json"] = prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("README", "À COMPLÉTER avec les noms réels des assets de TON installation BeamNG (TrackForge n'y a pas accès et ne les devine pas). Servira à remplacer les volumes OBJ par les bâtiments/arbres du jeu.")
+            put("building_shape", JsonNull); put("tree_forest_item", JsonNull); put("road_material", "road_asphalt_2lane (nom non vérifié)")
+        }).toByteArray(Charsets.UTF_8)
     }
 
     fun zip(files: Map<String, ByteArray>): ByteArray {

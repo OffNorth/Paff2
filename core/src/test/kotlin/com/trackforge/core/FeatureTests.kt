@@ -170,3 +170,87 @@ class ShareLinkTests {
             assertFailsWith<Exception>(bad) { com.trackforge.core.io.ShareLink.decode(bad) }
     }
 }
+
+class BuildingTests {
+    private fun way(id: Int, tags: String, vararg ll: Pair<Double, Double>) =
+        "{\"type\":\"way\",\"id\":$id,\"tags\":{$tags},\"geometry\":[" + ll.joinToString(",") { "{\"lat\":${it.first},\"lon\":${it.second}}" } + "]}"
+    private val sq = arrayOf(45.0 to 6.0, 45.0 to 6.0002, 45.0002 to 6.0002, 45.0002 to 6.0, 45.0 to 6.0)
+
+    @Test fun parsesHeightsHonestly() {
+        val json = "{\"elements\":[" + listOf(
+            way(1, "\"building\":\"yes\",\"height\":\"12.5 m\"", *sq),
+            way(2, "\"building\":\"house\",\"building:levels\":\"3\"", *sq),
+            way(3, "\"building\":\"yes\"", *sq),
+            way(4, "\"building\":\"yes\",\"height\":\"40 ft\"", *sq),                 // unit we don't convert → treated as untagged
+            way(5, "\"natural\":\"water\"", *sq), way(6, "\"landuse\":\"forest\"", *sq),
+            way(7, "\"building\":\"yes\"", 45.0 to 6.0, 45.0 to 6.001, 45.001 to 6.001),   // not closed → ignored
+            way(8, "\"highway\":\"residential\"", *sq),
+        ).joinToString(",") + "]}"
+        val f = com.trackforge.core.osm.Features.parse(json)
+        assertEquals(4, f.buildings.size)
+        assertEquals(12.5, f.buildings[0].heightM); assertTrue(f.buildings[0].heightKnown)
+        assertEquals(9.0, f.buildings[1].heightM); assertTrue(f.buildings[1].heightKnown)
+        assertFalse(f.buildings[2].heightKnown); assertEquals(6.0, f.buildings[2].heightM)
+        assertFalse(f.buildings[3].heightKnown)
+        assertEquals(2, f.areas.size); assertEquals(2, f.knownHeightCount)
+        assertEquals(4, f.buildings[0].footprint.size)   // closing node dropped
+    }
+
+    @Test fun triangulationPreservesAreaOnConcaveShapes() {
+        val L = listOf(0.0 to 0.0, 10.0 to 0.0, 10.0 to 4.0, 4.0 to 4.0, 4.0 to 10.0, 0.0 to 10.0)
+        for (poly in listOf(L, L.reversed())) {
+            val tris = com.trackforge.core.osm.Poly.triangulate(poly)
+            assertEquals(4, tris.size)
+            val area = tris.sumOf { com.trackforge.core.osm.Poly.absArea(listOf(poly[it[0]], poly[it[1]], poly[it[2]])) }
+            assertEquals(com.trackforge.core.osm.Poly.absArea(poly), area, 1e-6)
+        }
+        val rnd = kotlin.random.Random(5)
+        repeat(200) {   // random star-shaped polygons
+            val n = rnd.nextInt(4, 30)
+            val poly = (0 until n).map { k -> val a = 2 * PI * k / n; val r = rnd.nextDouble(3.0, 12.0); r * cos(a) to r * sin(a) }
+            val tris = com.trackforge.core.osm.Poly.triangulate(poly)
+            assertEquals(n - 2, tris.size)
+            assertEquals(com.trackforge.core.osm.Poly.absArea(poly), tris.sumOf { com.trackforge.core.osm.Poly.absArea(listOf(poly[it[0]], poly[it[1]], poly[it[2]])) }, 1e-6)
+        }
+    }
+
+    @Test fun buildingsAndAreasAreRendered() {
+        val n = 40; val hs = FloatArray(n * n) { 20f + (it % n) * 0.2f }
+        val mesh = TerrainMesh(n, 1500.0, 1500.0, hs, hs.min(), hs.max(), TestNetworks.ORIGIN)
+        val bs = listOf(LocalBuilding(listOf(-50.0 to -50.0, 0.0 to -50.0, 0.0 to 0.0, -50.0 to 0.0), 25.0, true),
+            LocalBuilding(listOf(100.0 to 100.0, 140.0 to 100.0, 140.0 to 160.0, 120.0 to 160.0, 120.0 to 130.0, 100.0 to 130.0), 9.0, false))
+        val lake = LocalArea(listOf(-400.0 to -400.0, -200.0 to -400.0, -200.0 to -200.0, -400.0 to -200.0), com.trackforge.core.osm.AreaKind.WATER)
+        val cam = Camera3D(20.0, 35.0, 900.0)
+        val plain = SceneRenderer(mesh, emptyList(), false).render(cam, 900f, 700f, 2.0)
+        val rich = SceneRenderer(mesh, emptyList(), false, null, bs, listOf(lake)).render(cam, 900f, 700f, 2.0)
+        assertTrue(rich.vertexCount > plain.vertexCount, "buildings add triangles")
+        assertTrue((0 until rich.vertexCount).any { rich.colors[it] == 0xFF2D5F8C.toInt() || ((rich.colors[it] shr 16) and 255) < 70 && (rich.colors[it] and 255) > 100 }, "water tint present")
+        val out = System.getenv("TF_RENDER3")
+        if (out != null) {
+            val img = java.awt.image.BufferedImage(900, 700, 1); val g = img.createGraphics(); g.color = java.awt.Color(11, 14, 19); g.fillRect(0, 0, 900, 700)
+            for (t in 0 until rich.vertexCount / 3) { g.color = java.awt.Color(rich.colors[t * 3], true)
+                g.fillPolygon(IntArray(3) { rich.verts[t * 6 + it * 2].toInt() }, IntArray(3) { rich.verts[t * 6 + it * 2 + 1].toInt() }, 3) }
+            javax.imageio.ImageIO.write(img, "png", java.io.File(out))
+        }
+    }
+}
+
+class BeamSceneryTests {
+    @Test fun exportsBuildingMeshAndPlacements() {
+        val loc = Geo.Local(TestNetworks.ORIGIN)
+        fun sq(x: Double, y: Double, s: Double) = listOf(loc.toLatLon(x, y), loc.toLatLon(x + s, y), loc.toLatLon(x + s, y + s), loc.toLatLon(x, y + s))
+        val f = com.trackforge.core.osm.OsmFeatures(
+            listOf(com.trackforge.core.osm.Building(1, sq(50.0, 50.0, 20.0), 12.0, true, "yes"), com.trackforge.core.osm.Building(2, sq(120.0, 80.0, 15.0), 6.0, false, "house")),
+            listOf(com.trackforge.core.osm.Area(3, sq(-100.0, -100.0, 40.0), com.trackforge.core.osm.AreaKind.WATER)))
+        val pts = (0 until 40).map { loc.toLatLon(cos(it / 40.0 * 6.2832) * 200, sin(it / 40.0 * 6.2832) * 150) }
+        val c = Circuit("s", "Scène", 1, 1, pts, true, "EDITOR")
+        val files = BeamNgExporter.export(c, features = f)
+        val obj = String(files.entries.first { it.key.endsWith("data/buildings.obj") }.value)
+        assertEquals(16, obj.lines().count { it.startsWith("v ") }); assertTrue(obj.contains("o building_1"))
+        assertEquals(12, obj.lines().count { it.startsWith("f ") })   // per square: 4 walls + 2 roof triangles
+        val pl = String(files.entries.first { it.key.endsWith("scenery_placements.json") }.value)
+        assertTrue(pl.contains("\"heightKnown\": false") && pl.contains("\"water\""))
+        assertTrue(String(files.entries.first { it.key.endsWith("asset_mapping.template.json") }.value).contains("COMPLÉTER"))
+        assertFalse(BeamNgExporter.export(c).keys.any { it.endsWith("buildings.obj") })
+    }
+}

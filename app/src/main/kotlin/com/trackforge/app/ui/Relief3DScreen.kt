@@ -65,6 +65,13 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
     var texBusy by remember { mutableStateOf(false) }
     var texError by remember { mutableStateOf<String?>(null) }
 
+    // buildings, woods, water (OSM)
+    var showFeatures by remember { mutableStateOf(true) }
+    var features by remember { mutableStateOf<com.trackforge.core.osm.OsmFeatures?>(null) }
+    var featBusy by remember { mutableStateOf(false) }
+    var featError by remember { mutableStateOf<String?>(null) }
+    var featNote by remember { mutableStateOf("") }
+
     // editable path (points in driving direction)
     val pts = remember(c.id) { mutableStateListOf<LatLon>().also { it.addAll(c.orderedPoints()) } }
     val history = remember(c.id) { mutableStateListOf<List<LatLon>>() }
@@ -88,6 +95,22 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
         } catch (e: Exception) { error = e.message ?: "Erreur inconnue" }
     }
 
+    LaunchedEffect(data, showFeatures, attempt) {
+        val d = data ?: return@LaunchedEffect
+        if (!showFeatures || features != null) return@LaunchedEffect
+        featBusy = true; featError = null
+        try {
+            // keep the request reasonable in dense cities: at most ~12 km² around the circuit
+            val area = if (d.area.areaKm2 > 12.0) BBox.around(d.area.center, 1730.0) else d.area
+            val r = vm.loadFeatures(area) { featNote = it }
+            features = r.features
+            featNote = (if (r.missingTiles > 0) "⚠ ${r.missingTiles}/${r.totalTiles} zones manquantes (serveur saturé) · " else "") +
+                "${r.features.buildings.size} bâtiments (${r.features.knownHeightCount} avec hauteur OSM, les autres estimés à ${com.trackforge.core.osm.Features.DEFAULT_HEIGHT_M.toInt()} m)" +
+                (if (d.area.areaKm2 > 12.0) " · limité au centre de la zone" else "")
+        } catch (e: Exception) { featError = e.message ?: "Erreur réseau" }
+        finally { featBusy = false }
+    }
+
     LaunchedEffect(texMode, data) {
         val d = data ?: return@LaunchedEffect
         texError = null
@@ -102,7 +125,11 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
 
     val loc = remember(data) { data?.let { Geo.Local(it.mesh.origin) } }
     val local = remember(data, pts.toList()) { loc?.let { l -> pts.map { l.x(it) to l.y(it) } } ?: emptyList() }
-    val renderer = remember(data, local, texture) { data?.let { SceneRenderer(it.mesh, local, c.closed, texture?.map) } }
+    val localFeatures = remember(data, features, showFeatures) {
+        val d = data; val f = features
+        if (d != null && f != null && showFeatures) FeatureLocalizer.localize(f, d.mesh) else (emptyList<LocalBuilding>() to emptyList<LocalArea>())
+    }
+    val renderer = remember(data, local, texture, localFeatures) { data?.let { SceneRenderer(it.mesh, local, c.closed, texture?.map, localFeatures.first, localFeatures.second) } }
     val cum = remember(local) {
         val t = if (c.closed && local.size > 1) local + local.first() else local
         DoubleArray(t.size).also { a -> for (i in 1 until t.size) a[i] = a[i - 1] + hypot(t[i].first - t[i - 1].first, t[i].second - t[i - 1].second) }
@@ -190,7 +217,7 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = Panel.copy(alpha = 0.95f), contentColor = MaterialTheme.colorScheme.onSurface)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour")
         }
-        if (texBusy) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(16.dp).size(28.dp), strokeWidth = 3.dp)
+        if (texBusy || featBusy) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(16.dp).size(28.dp), strokeWidth = 3.dp)
         d?.let {
             val maxH = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
             SheetPanel(Modifier.align(Alignment.BottomCenter).heightIn(max = maxH)) {
@@ -209,6 +236,14 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
                     texError?.let { e -> Text("Texture indisponible : $e", style = MaterialTheme.typography.labelSmall, color = Orange) }
                     texture?.let { t -> Text("Texture : ${t.tileCount} tuiles, zoom ${t.zoom}. Respectez les conditions d'usage du fournisseur de tuiles.", style = MaterialTheme.typography.labelSmall, color = Muted) }
                     if (vm.prefs.satelliteUrl.isBlank()) Text("Satellite : renseignez une URL de tuiles dans Réglages.", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(showFeatures, { showFeatures = !showFeatures }, { Text("Bâtiments, eau, forêts") })
+                    }
+                    if (showFeatures) {
+                        if (featError != null) { Text("Bâtiments indisponibles : $featError", style = MaterialTheme.typography.labelSmall, color = Orange); OutlinedButton({ attempt++ }) { Text("Réessayer les bâtiments") } }
+                        else Text(featNote, style = MaterialTheme.typography.labelSmall, color = Muted)
+                        Text("Volumes extrudés depuis les empreintes OSM (toits plats). Lacs/grandes forêts en relation OSM et cours intérieurs absents ; hauteurs estimées signalées en gris-bleu.", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton({ fly = !fly; if (fly) editMode = false }) { Text(if (fly) "Arrêter le survol" else "Survol") }
                         if (fly) listOf(1f, 2f, 4f).forEach { v -> FilterChip(flySpeed == v, { flySpeed = v }, { Text("×${v.toInt()}") }) }

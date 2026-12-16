@@ -92,12 +92,13 @@ class TextureRepo(private val dir: File) {
         val p = android.graphics.Paint()
         p.color = 0xFFFF7A1A.toInt(); canvas.drawRect(0f, h.toFloat(), 8f, h + 16f, p)
         p.color = 0xFFFFFFFF.toInt(); canvas.drawRect(8f, h.toFloat(), 16f, h + 16f, p)
+        p.color = 0xFFD6CEC4.toInt(); canvas.drawRect(16f, h.toFloat(), 24f, h + 16f, p)
         val loc = com.trackforge.core.geo.Geo.Local(origin)
         val ox = minX.toDouble() * T; val oy = minY.toDouble() * T
         val map = com.trackforge.core.terrain.TextureMap(w, h + 16, { x, y ->
             val ll = loc.toLatLon(x, y)
             (Terrarium.px(ll.lon, z) - ox).toFloat().coerceIn(0f, w - 1f) to (Terrarium.py(ll.lat, z) - oy).toFloat().coerceIn(0f, h - 1f)
-        }, 4f to (h + 8f), 12f to (h + 8f))
+        }, 4f to (h + 8f), 12f to (h + 8f), 20f to (h + 8f))
         StitchedTexture(bmp, map, z, list.size)
     }
 

@@ -129,6 +129,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 roadStatus = "Zone hors ligne : routes…"
                 val res = overpass.roads(b, roadClasses, forceRefresh = false) { roadStatus = "Zone hors ligne : $it" }
                 val n = dem.prefetch(b) { roadStatus = "Zone hors ligne : $it" }
+                runCatching { overpass.features(BBox.around(b.center, minOf(1700.0, maxOf(b.widthMeters, b.heightMeters) / 2))) { roadStatus = "Zone hors ligne : $it" } }
                 val g = withContext(Dispatchers.Default) { RoadGraph.build(res.ways) }
                 graph = g; refreshOverlays()
                 roadStatus = "Zone enregistrée hors ligne : ${g.edges.size} tronçons, $n tuiles de relief" +
@@ -523,6 +524,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Real elevation data fetched for the BeamNG heightmap (circuit id → field). */
     var beamTerrain by mutableStateOf<Pair<String, com.trackforge.core.terrain.HeightField>?>(null)
+    var beamFeatures by mutableStateOf<Pair<String, com.trackforge.core.osm.OsmFeatures>?>(null)
     var beamBusy by mutableStateOf(false)
 
     fun fetchBeamTerrain(c: Circuit) {
@@ -532,7 +534,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val bb = BBox.of(c.points)
                 val tb = BBox.around(bb.center, maxOf(bb.widthMeters, bb.heightMeters) / 2 + 300.0)
                 beamTerrain = c.id to dem.field(tb, maxTiles = 12)
-                toast("Relief réel prêt : le zip BeamNG inclura un heightmap 16 bits")
+                val feat = runCatching { overpass.features(if (tb.areaKm2 > 12.0) BBox.around(tb.center, 1730.0) else tb).features }.getOrNull()
+                beamFeatures = feat?.let { c.id to it }
+                toast("Relief réel prêt : heightmap 16 bits" + (feat?.let { " + ${it.buildings.size} bâtiments OSM" } ?: " (bâtiments indisponibles : réseau Overpass)") + " dans le zip BeamNG")
             } catch (e: Exception) { toast("Relief indisponible : ${e.message}") }
             finally { beamBusy = false }
         }
@@ -547,7 +551,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ExportFormat.GPX -> f.writeText(GpxExporter.export(c))
             ExportFormat.GEOJSON -> f.writeText(GeoJsonExporter.export(c))
             ExportFormat.KML -> f.writeText(KmlExporter.export(c))
-            ExportFormat.BEAMNG -> f.writeBytes(BeamNgExporter.zip(BeamNgExporter.export(c, beamTerrain?.takeIf { it.first == c.id }?.second)))
+            ExportFormat.BEAMNG -> f.writeBytes(BeamNgExporter.zip(BeamNgExporter.export(c, beamTerrain?.takeIf { it.first == c.id }?.second, features = beamFeatures?.takeIf { it.first == c.id }?.second)))
         }
         return f
     }
@@ -595,6 +599,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearCache() { overpass.clear(); dem.clear(); tex.clear() }
+    suspend fun loadFeatures(b: BBox, onProgress: (String) -> Unit = {}) = overpass.features(b, onProgress)
+
     fun cacheSize() = overpass.cacheSizeBytes() + dem.sizeBytes() + tex.sizeBytes()
     fun reloadMapStyle() { map.loadStyle() }
 

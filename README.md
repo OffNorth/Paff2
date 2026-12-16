@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.3.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.4.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -180,3 +180,8 @@ Non réalisé (honnêtement) : texture satellite sur le relief 3D, moteur 3D Ope
 - **Thème** sombre / clair / système (fond de carte adapté en mode clair) ; panneaux limités à 640 dp de large sur tablette.
 
 Non réalisé : traduction anglaise (toutes les chaînes sont écrites en dur en français dans le code : une traduction propre demande une extraction complète vers `strings.xml`), pipeline OpenGL ES natif, test sur appareil réel.
+
+## Nouveautés v0.4.0 — bâtiments, eau, forêts
+
+- **Vue 3D** : bâtiments extrudés depuis les empreintes OSM (hauteur `height` ou `building:levels`×3 m ; sinon **6 m estimés**, signalés en gris-bleu et comptés), lacs/rivières et forêts teintés sur le relief. Limites : toits plats, pas de relations multipolygones (grands lacs/forêts, cours intérieures), arbres individuels non générés, max 4000 bâtiments les plus proches, zone limitée à ~12 km².
+- **Export BeamNG** : `data/buildings.obj` (volumes extrudés posés sur le heightmap), `data/scenery_placements.json` (positions, hauteurs, bois, eau) et `data/asset_mapping.template.json`. Les assets du jeu (bâtiments, arbres, matériaux de route) **ne sont pas utilisés** : leurs noms ne sont pas vérifiables hors du jeu ; le fichier de mapping est à compléter depuis votre installation.

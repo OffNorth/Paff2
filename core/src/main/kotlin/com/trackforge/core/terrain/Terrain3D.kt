@@ -3,6 +3,7 @@ package com.trackforge.core.terrain
 import com.trackforge.core.geo.BBox
 import com.trackforge.core.geo.Geo
 import com.trackforge.core.geo.LatLon
+import com.trackforge.core.osm.Poly
 import kotlin.math.*
 
 /** Regular grid of heights in a local metric frame (x east, y north, origin = centre). */
@@ -65,7 +66,31 @@ class TextureMap(
     val widthPx: Int, val heightPx: Int,
     val uv: (x: Double, y: Double) -> Pair<Float, Float>,
     val trackPx: Pair<Float, Float>, val startPx: Pair<Float, Float>,
+    /** A neutral light-grey pixel used for building volumes (shading comes from the vertex colours). */
+    val buildingPx: Pair<Float, Float> = trackPx,
 )
+
+/** Building prism in the local metric frame. */
+class LocalBuilding(val ring: List<Pair<Double, Double>>, val heightM: Double, val heightKnown: Boolean)
+class LocalArea(val ring: List<Pair<Double, Double>>, val kind: com.trackforge.core.osm.AreaKind)
+
+object FeatureLocalizer {
+    /** Converts OSM features to the mesh frame, drops what lies outside the mesh and keeps the [maxBuildings] closest to the centre. */
+    fun localize(f: com.trackforge.core.osm.OsmFeatures, mesh: TerrainMesh, maxBuildings: Int = 4000): Pair<List<LocalBuilding>, List<LocalArea>> {
+        val loc = com.trackforge.core.geo.Geo.Local(mesh.origin)
+        fun inside(x: Double, y: Double) = abs(x) <= mesh.sizeX / 2 && abs(y) <= mesh.sizeY / 2
+        val b = f.buildings.mapNotNull { bd ->
+            val r = bd.footprint.map { loc.x(it) to loc.y(it) }
+            val cx = r.map { it.first }.average(); val cy = r.map { it.second }.average()
+            if (!inside(cx, cy) || Poly.absArea(r) < 4.0) null else Triple(LocalBuilding(r, bd.heightM, bd.heightKnown), cx, cy)
+        }.sortedBy { (_, x, y) -> x * x + y * y }.take(maxBuildings).map { it.first }
+        val a = f.areas.mapNotNull { ar ->
+            val r = ar.ring.map { loc.x(it) to loc.y(it) }
+            if (r.none { inside(it.first, it.second) } && r.map { it.first }.let { xs -> xs.min() > mesh.sizeX / 2 || xs.max() < -mesh.sizeX / 2 }) null else LocalArea(r, ar.kind)
+        }
+        return b to a
+    }
+}
 
 /** Triangles for `Canvas.drawVertices` (flat colours, or texture coordinates when textured), already in painter order. */
 class Scene(val verts: FloatArray, val colors: IntArray, val texs: FloatArray?, val vertexCount: Int)
@@ -79,6 +104,8 @@ class Scene(val verts: FloatArray, val colors: IntArray, val texs: FloatArray?, 
 class SceneRenderer(
     val mesh: TerrainMesh, private val track: List<Pair<Double, Double>>, private val closed: Boolean,
     private val texture: TextureMap? = null,
+    buildings: List<LocalBuilding> = emptyList(),
+    areas: List<LocalArea> = emptyList(),
 ) {
     private val n = mesh.n
     private val zs = (mesh.maxH - mesh.minH).coerceAtLeast(1f)
@@ -88,6 +115,31 @@ class SceneRenderer(
     }
     private val segs: List<Pair<Pair<Double, Double>, Pair<Double, Double>>> =
         (0 until max(0, track.size - 1)).map { track[it] to track[it + 1] } + (if (closed && track.size > 1) listOf(track.last() to track.first()) else emptyList())
+
+    private class Prism(val ring: List<Pair<Double, Double>>, val heightM: Double, val known: Boolean, val tris: List<IntArray>, val cells: IntArray, val cx: Double, val cy: Double)
+    private val prisms: List<Prism> = buildings.mapNotNull { bd ->
+        if (bd.ring.size < 3) return@mapNotNull null
+        val ring = if (Poly.area2(bd.ring) < 0) bd.ring.reversed() else bd.ring   // CCW: outward wall normal = (dy, -dx)
+        val xs = ring.map { it.first }; val ys = ring.map { it.second }
+        val cx = xs.average(); val cy = ys.average()
+        val cs = intArrayOf(cellOf(xs.min(), ys.min()), cellOf(xs.max(), ys.min()), cellOf(xs.max(), ys.max()), cellOf(xs.min(), ys.max()), cellOf(cx, cy))
+        Prism(ring, bd.heightM, bd.heightKnown, Poly.triangulate(ring), cs, cx, cy)
+    }
+    private val prismTriTotal = prisms.sumOf { it.ring.size * 2 + it.tris.size }
+    /** 0 = none, 1 = wood, 2 = water — per ground cell, from polygon containment of the cell centre. */
+    private val cellTint = ByteArray(cells).also { t ->
+        for (a in areas) {
+            val xs = a.ring.map { it.first }; val ys = a.ring.map { it.second }
+            val i0 = ((xs.min() + mesh.sizeX / 2) / mesh.sizeX * (n - 1)).toInt().coerceIn(0, n - 2); val i1 = ((xs.max() + mesh.sizeX / 2) / mesh.sizeX * (n - 1)).toInt().coerceIn(0, n - 2)
+            val j0 = ((ys.min() + mesh.sizeY / 2) / mesh.sizeY * (n - 1)).toInt().coerceIn(0, n - 2); val j1 = ((ys.max() + mesh.sizeY / 2) / mesh.sizeY * (n - 1)).toInt().coerceIn(0, n - 2)
+            for (j in j0..j1) for (i in i0..i1) {
+                val x = (mesh.x(i) + mesh.x(i + 1)) / 2; val y = (mesh.y(j) + mesh.y(j + 1)) / 2
+                if (Poly.contains(a.ring, x, y)) t[j * (n - 1) + i] = if (a.kind == com.trackforge.core.osm.AreaKind.WATER) 2 else maxOf(t[j * (n - 1) + i].toInt(), 1).toByte()
+            }
+        }
+    }
+
+    private var bufV = FloatArray(0); private var bufC = IntArray(0); private var bufT: FloatArray? = null
 
     private var colorExag = Double.NaN
     private var cellColors = IntArray(cells)
@@ -115,13 +167,60 @@ class SceneRenderer(
             val lam = max(0.0, (nx * lx + ny * ly + nz * lz) / ll)
             val k = (0.42 + 0.78 * lam).toFloat()
             val avg = ((h00 + h10 + h01 + h11) / 4).toFloat()
-            cellColors[j * (n - 1) + i] = if (texture != null) shade(0xFFFFFFFF.toInt(), k.coerceAtMost(1.15f)) else shade(SceneBuilder.tint((avg - mesh.minH) / zs, avg), k)
+            val tint = cellTint[j * (n - 1) + i].toInt()
+            cellColors[j * (n - 1) + i] = when {
+                texture != null -> shade(0xFFFFFFFF.toInt(), k.coerceAtMost(1.15f))
+                tint == 2 -> shade(0xFF2D5F8C.toInt(), k)
+                tint == 1 -> shade(0xFF2C5A38.toInt(), k)
+                else -> shade(SceneBuilder.tint((avg - mesh.minH) / zs, avg), k)
+            }
         }
     }
 
     private fun shade(c: Int, k: Float): Int {
         fun ch(v: Int) = (v * k).toInt().coerceIn(0, 255)
         return (0xFF shl 24) or (ch((c shr 16) and 255) shl 16) or (ch((c shr 8) and 255) shl 8) or ch(c and 255)
+    }
+
+    private fun emitPrism(
+        pr: Prism, b: Camera3D.Basis, p: Proj, exag: Double, w: Float, h: Float, llx: Double, lly: Double,
+        tri: (Float, Float, Float, Float, Float, Float, Int, Boolean) -> Unit,
+    ) {
+        val m = pr.ring.size
+        val gz = DoubleArray(m) { wz(mesh.heightAt(pr.ring[it].first, pr.ring[it].second), exag) }
+        val topZ = gz.min() + pr.heightM * exag
+        val bx = FloatArray(m); val by = FloatArray(m); val tx = FloatArray(m); val ty = FloatArray(m)
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (k in 0 until m) {
+            val x = pr.ring[k].first; val y = pr.ring[k].second
+            for (top in 0..1) {
+                val z = if (top == 1) topZ else gz[k]
+                val dx = x - b.ex; val dy = y - b.ey; val dz = z - b.ez
+                val zc = dx * b.fx + dy * b.fy + dz * b.fz
+                if (zc <= NEAR) return
+                val sx = (p.cx + p.f * (dx * b.rx + dy * b.ry + dz * b.rz) / zc).toFloat(); val sy = (p.cy - p.f * (dx * b.ux + dy * b.uy + dz * b.uz) / zc).toFloat()
+                if (top == 1) { tx[k] = sx; ty[k] = sy } else { bx[k] = sx; by[k] = sy }
+                minX = min(minX, sx); maxX = max(maxX, sx); minY = min(minY, sy); maxY = max(maxY, sy)
+            }
+        }
+        if (maxX < 0 || minX > w || maxY < 0 || minY > h) return
+        if (maxX - minX < 1.2f && maxY - minY < 1.2f) return   // sub-pixel: not worth drawing
+        val base = if (texture != null) 0xFFFFFFFF.toInt() else if (pr.known) 0xFFD6CEC4.toInt() else 0xFFC0BEC6.toInt()
+        for (k in 0 until m) {
+            val a = pr.ring[k]; val c = pr.ring[(k + 1) % m]; val k1 = (k + 1) % m
+            val dx = c.first - a.first; val dy = c.second - a.second; val len = sqrt(dx * dx + dy * dy); if (len < 1e-6) continue
+            val nx = dy / len; val ny = -dx / len
+            val vx = b.ex - (a.first + c.first) / 2; val vy = b.ey - (a.second + c.second) / 2
+            if (nx * vx + ny * vy <= 0) continue            // wall faces away from the camera
+            val lam = max(0.0, nx * llx + ny * lly)
+            val col = shade(base, (0.52 + 0.48 * lam).toFloat())
+            tri(bx[k], by[k], bx[k1], by[k1], tx[k1], ty[k1], col, false)
+            tri(bx[k], by[k], tx[k1], ty[k1], tx[k], ty[k], col, false)
+        }
+        if (b.ez > topZ) {
+            val roof = shade(base, 1.05f)
+            for (t in pr.tris) tri(tx[t[0]], ty[t[0]], tx[t[1]], ty[t[1]], tx[t[2]], ty[t[2]], roof, true)
+        }
     }
 
     private class Proj(val b: Camera3D.Basis, val f: Double, val cx: Double, val cy: Double)
@@ -226,8 +325,19 @@ class SceneRenderer(
         }
 
         val extra = buckets.values.sumOf { it.size }
-        val verts = FloatArray((cells + extra) * 12); val colors = IntArray((cells + extra) * 6)
-        val texs = if (texture != null) FloatArray((cells + extra) * 12) else null
+        val triCap = (cells + extra) * 2 + prismTriTotal
+        if (bufV.size < triCap * 6) { bufV = FloatArray(triCap * 6); bufC = IntArray(triCap * 3); bufT = null }
+        if (texture != null && bufT == null) bufT = FloatArray(triCap * 6)
+        val verts = bufV; val colors = bufC; val texs = if (texture != null) bufT else null
+
+        // building prisms: culled, bucketed after the last-drawn ground cell they touch
+        val prismBuckets = HashMap<Int, MutableList<Int>>()
+        for ((pi, pr) in prisms.withIndex()) {
+            var best = -1; var bestRank = -1
+            for (c0 in pr.cells) { val r = rankI[c0 % (n - 1)] * (n - 1) + rankJ[c0 / (n - 1)]; if (r > bestRank) { bestRank = r; best = c0 } }
+            prismBuckets.getOrPut(best) { ArrayList() }.add(pi)
+        }
+        val llx = -0.5 / 0.78; val lly = 0.6 / 0.78
         var vc = 0
         fun emit(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float, color: Int, ua: Float = 0f, va: Float = 0f, ub: Float = 0f, vb: Float = 0f, uc: Float = 0f, vc2: Float = 0f) {
             verts[vc * 2] = ax; verts[vc * 2 + 1] = ay; verts[vc * 2 + 2] = bx; verts[vc * 2 + 3] = by; verts[vc * 2 + 4] = cx; verts[vc * 2 + 5] = cy
@@ -258,6 +368,12 @@ class SceneRenderer(
                 val u = tp?.first ?: 0f; val v = tp?.second ?: 0f
                 emit(q.sx[0], q.sy[0], q.sx[1], q.sy[1], q.sx[2], q.sy[2], col, u, v, u, v, u, v)
                 emit(q.sx[0], q.sy[0], q.sx[2], q.sy[2], q.sx[3], q.sy[3], col, u, v, u, v, u, v)
+            }
+            prismBuckets[j * (n - 1) + i]?.sortedByDescending { pi -> val pr = prisms[pi]; (pr.cx - b.ex) * (pr.cx - b.ex) + (pr.cy - b.ey) * (pr.cy - b.ey) }?.forEach { pi ->
+                emitPrism(prisms[pi], b, p, exag, w, h, llx, lly) { ax, ay, bx, by, cx, cy, color, isRoof ->
+                    val tp = texture?.buildingPx
+                    emit(ax, ay, bx, by, cx, cy, if (texture != null) color else color, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f)
+                }
             }
         }
         return Scene(verts, colors, texs, vc)

@@ -123,13 +123,13 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
         RoadsResult(ways.values.toList(), allCached, anyStale, tiles.size - ok, tiles.size)
     }
 
-    private suspend fun tile(b: BBox, classes: Set<RoadClass>, force: Boolean): RoadsResult {
-        val f = File(cacheDir, key(b, classes) + ".json")
-        val ttl = prefs.cacheDays * 86_400_000L
-        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < ttl
-        if (fresh && !force) return RoadsResult(Overpass.parse(f.readText(), classes), true, false)
+    private class Raw(val text: String, val fromCache: Boolean, val stale: Boolean)
 
-        val query = Overpass.buildQuery(b, classes, timeoutS = 45)
+    /** One Overpass query with disk cache, mirror rotation and two rounds; a stale cache beats nothing. */
+    private suspend fun raw(b: BBox, cacheFile: File, query: String, force: Boolean): Raw {
+        val ttl = prefs.cacheDays * 86_400_000L
+        val fresh = cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() < ttl
+        if (fresh && !force) return Raw(cacheFile.readText(), true, false)
         val endpoints = prefs.overpassEndpoints
         var lastError: NetworkException? = null
         delay(400)
@@ -142,8 +142,8 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
                 try {
                     val text = Http.request(endpoint, "POST", "data=" + URLEncoder.encode(query, "UTF-8"), timeoutMs = 60_000, connectTimeoutMs = if (Http.isLocalHost(endpoint)) 3_000 else 15_000)
                     Overpass.describeError(text)?.let { throw NetworkException(it) }
-                    f.writeText(text)
-                    return RoadsResult(Overpass.parse(text, classes), false, false)
+                    cacheFile.writeText(text)
+                    return Raw(text, false, false)
                 } catch (e: NetworkException) {
                     lastError = e
                     if (!e.retryable) throw e
@@ -151,8 +151,33 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
                 }
             }
         }
-        if (f.exists()) return RoadsResult(Overpass.parse(f.readText(), classes), true, true)   // stale cache beats nothing
+        if (cacheFile.exists()) return Raw(cacheFile.readText(), true, true)
         throw NetworkException("${lastError?.message ?: "échec du téléchargement"} (${endpoints.size} serveurs, 2 passes). Les zones déjà chargées restent en cache : réessayez dans une minute.")
+    }
+
+    private suspend fun tile(b: BBox, classes: Set<RoadClass>, force: Boolean): RoadsResult {
+        val r = raw(b, File(cacheDir, key(b, classes) + ".json"), Overpass.buildQuery(b, classes, timeoutS = 45), force)
+        return RoadsResult(Overpass.parse(r.text, classes), r.fromCache, r.stale)
+    }
+
+    class FeaturesResult(val features: com.trackforge.core.osm.OsmFeatures, val missingTiles: Int, val totalTiles: Int, val fromCache: Boolean)
+
+    /** Buildings, woods and water of [bbox] (tiled like roads). A failing tile is reported, never fatal unless all fail. */
+    suspend fun features(bbox: BBox, onProgress: (String) -> Unit = {}): FeaturesResult = withContext(Dispatchers.IO) {
+        val c = bbox.center
+        val tiles = Overpass.tiles(bbox).sortedBy { Geo.distance(c, it.center) }
+        val parts = ArrayList<com.trackforge.core.osm.OsmFeatures>()
+        var ok = 0; var consecutive = 0; var last: NetworkException? = null; var allCached = true
+        for ((i, t) in tiles.withIndex()) {
+            onProgress("Bâtiments : zone ${i + 1}/${tiles.size}…")
+            try {
+                val r = raw(t, File(cacheDir, "feat_" + key(t, emptySet()) + ".json"), com.trackforge.core.osm.Features.buildQuery(t), false)
+                parts.add(com.trackforge.core.osm.Features.parse(r.text)); ok++; consecutive = 0
+                if (!r.fromCache) allCached = false
+            } catch (e: NetworkException) { last = e; consecutive++; if (!e.retryable || consecutive >= 2) break }
+        }
+        if (ok == 0) throw last ?: NetworkException("Échec du téléchargement des bâtiments.")
+        FeaturesResult(com.trackforge.core.osm.Features.merge(parts), tiles.size - ok, tiles.size, allCached)
     }
 
     fun cacheSizeBytes() = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L
