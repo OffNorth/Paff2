@@ -22,7 +22,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val report = CrashReport.pending(this)
         if (report != null) { showReport(report); return }
-        setContent { TrackForgeTheme { App(vm) } }
+        handleLink(intent)
+        setContent { TrackForgeTheme(vm.themeMode) { App(vm) } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    /** `trackforge://c/…` opened from a QR scan or a message: imports the circuit into the library. */
+    private fun handleLink(intent: android.content.Intent?) {
+        val link = intent?.data?.takeIf { it.scheme == com.trackforge.core.io.ShareLink.SCHEME }?.toString() ?: return
+        vm.importText(link, "Lien")
+        intent.data = null
     }
 
     /** Plain views on purpose: must work even if Compose or the map is what crashed. */

@@ -1,5 +1,6 @@
 package com.trackforge.app.ui
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -40,9 +41,16 @@ fun SettingsScreen(vm: AppViewModel) {
             p.fetchElevation = fetchEle; p.cacheDays = days.toInt(); vm.reloadMapStyle(); vm.toast("Réglages enregistrés")
         }) { Text("Enregistrer") }
         HorizontalDivider()
+        Text("Thème", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(1 to "Sombre", 2 to "Clair", 0 to "Système").forEach { (m, label) ->
+                FilterChip(vm.themeMode == m, { vm.themeMode = m; vm.prefs.themeMode = m; vm.reloadMapStyle() }, { Text(label) })
+            }
+        }
+        HorizontalDivider()
         Text("Données hors ligne (routes + relief) : ${cache / 1024} Ko (utilisable hors connexion)", style = MaterialTheme.typography.bodyMedium)
         OutlinedButton({ vm.clearCache(); cache = vm.cacheSize() }) { Text("Vider le cache") }
         Text("Données © contributeurs OpenStreetMap (ODbL). Altitudes : Copernicus DEM via l'API configurée (≈ 90 m de résolution : précision limitée).", style = MaterialTheme.typography.labelSmall, color = Muted)
-        Text("TrackForge 0.1.0", style = MaterialTheme.typography.labelSmall, color = Muted)
+        Text("TrackForge " + LocalContext.current.let { c -> runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: "" }, style = MaterialTheme.typography.labelSmall, color = Muted)
     }
 }

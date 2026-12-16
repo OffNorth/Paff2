@@ -62,3 +62,45 @@ class DemRepo(private val dir: File, private val prefs: Prefs) {
     fun sizeBytes() = dir.listFiles()?.sumOf { it.length() } ?: 0L
     fun clear() { dir.listFiles()?.forEach { it.delete() } }
 }
+
+/** A map/satellite image stitched from raster tiles to drape over the relief. Two solid-colour blocks are appended for the track ribbon. */
+class StitchedTexture(val bitmap: android.graphics.Bitmap, val map: com.trackforge.core.terrain.TextureMap, val zoom: Int, val tileCount: Int)
+
+class TextureRepo(private val dir: File) {
+    init { dir.mkdirs() }
+
+    suspend fun stitch(area: BBox, template: String, origin: com.trackforge.core.geo.LatLon, maxTiles: Int = 20): StitchedTexture = withContext(Dispatchers.IO) {
+        var z = 18
+        while (z > 8 && Terrarium.tilesFor(area, z).size > maxTiles) z--
+        val list = Terrarium.tilesFor(area, z)
+        val minX = list.minOf { it.first }; val maxX = list.maxOf { it.first }; val minY = list.minOf { it.second }; val maxY = list.maxOf { it.second }
+        val T = Terrarium.TILE
+        val w = (maxX - minX + 1) * T; val h = (maxY - minY + 1) * T
+        val bmp = android.graphics.Bitmap.createBitmap(w, h + 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        canvas.drawColor(0xFF2A2F36.toInt())
+        for ((x, y) in list) {
+            val f = File(dir, "${template.hashCode().toUInt()}_${z}_${x}_$y.img")
+            if (!f.exists() || f.length() == 0L) {
+                var last: Exception? = null
+                for (a in 0 until 3) { try { f.writeBytes(Http.bytes(template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y"))); last = null; break } catch (e: Exception) { last = e; delay(500L * (a + 1)) } }
+                last?.let { throw IllegalStateException("tuile de texture indisponible : ${it.message}") }
+            }
+            val t = BitmapFactory.decodeFile(f.path) ?: run { f.delete(); throw IllegalStateException("tuile de texture illisible") }
+            canvas.drawBitmap(t, ((x - minX) * T).toFloat(), ((y - minY) * T).toFloat(), null); t.recycle()
+        }
+        val p = android.graphics.Paint()
+        p.color = 0xFFFF7A1A.toInt(); canvas.drawRect(0f, h.toFloat(), 8f, h + 16f, p)
+        p.color = 0xFFFFFFFF.toInt(); canvas.drawRect(8f, h.toFloat(), 16f, h + 16f, p)
+        val loc = com.trackforge.core.geo.Geo.Local(origin)
+        val ox = minX.toDouble() * T; val oy = minY.toDouble() * T
+        val map = com.trackforge.core.terrain.TextureMap(w, h + 16, { x, y ->
+            val ll = loc.toLatLon(x, y)
+            (Terrarium.px(ll.lon, z) - ox).toFloat().coerceIn(0f, w - 1f) to (Terrarium.py(ll.lat, z) - oy).toFloat().coerceIn(0f, h - 1f)
+        }, 4f to (h + 8f), 12f to (h + 8f))
+        StitchedTexture(bmp, map, z, list.size)
+    }
+
+    fun sizeBytes() = dir.listFiles()?.sumOf { it.length() } ?: 0L
+    fun clear() { dir.listFiles()?.forEach { it.delete() } }
+}

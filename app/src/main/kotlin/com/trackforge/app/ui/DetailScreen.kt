@@ -30,6 +30,7 @@ fun DetailScreen(vm: AppViewModel) {
     val s = vm.detailStats
     var showExport by remember { mutableStateOf(false) }
     var showConfig by remember { mutableStateOf(false) }
+    var showShare by remember { mutableStateOf(false) }
     var autoRotate by remember { mutableStateOf(false) }
     val demo = c.id.startsWith("demo-")
     // 0 = réduit (carte visible), 1 = moitié, 2 = grand
@@ -134,6 +135,7 @@ fun DetailScreen(vm: AppViewModel) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ vm.loadIntoEditor(c) }) { Icon(Icons.Default.Edit, null); Spacer(Modifier.width(4.dp)); Text("Modifier") }
                     FilledTonalButton({ showExport = true }) { Icon(Icons.Default.IosShare, null); Spacer(Modifier.width(4.dp)); Text("Exporter") }
+                    FilledTonalButton({ showShare = true }) { Icon(Icons.Default.QrCode2, null); Spacer(Modifier.width(4.dp)); Text("Lien / QR") }
                     FilledTonalButton({ showConfig = true }) { Icon(Icons.Default.Tune, null); Spacer(Modifier.width(4.dp)); Text("Piste") }
                     if (demo) OutlinedButton({ vm.saveDemoCopy(c) }) { Text("Copier") }
                 }
@@ -142,5 +144,6 @@ fun DetailScreen(vm: AppViewModel) {
         }
     }
     if (showExport) ExportDialog(vm, c) { showExport = false }
+    if (showShare) ShareLinkDialog(vm, c) { showShare = false }
     if (showConfig) ConfigDialog(c.config, { vm.updateDetailConfig(it) }, { showConfig = false })
 }

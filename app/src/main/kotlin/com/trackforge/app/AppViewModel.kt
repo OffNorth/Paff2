@@ -48,9 +48,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // filesDir (not cacheDir): the system may purge caches, and these downloads are what makes offline use possible
     private val overpass = OverpassRepo(File(app.filesDir, "overpass"), prefs)
     val dem = DemRepo(File(app.filesDir, "dem"), prefs)
+    val tex = TextureRepo(File(app.filesDir, "tex"))
     private val geocoder = Geocoder(prefs)
     private val elevation = ElevationService(prefs)
     val map = MapController(prefs)
+    var themeMode by mutableIntStateOf(prefs.themeMode)
 
     var tab by mutableStateOf(Tab.EXPLORER)
     var message by mutableStateOf<String?>(null)
@@ -515,7 +517,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importText(text: String, fallbackName: String) {
-        try { val c = Importers.auto(text, fallbackName); store.save(c); refreshCircuits(); toast("Importé : ${c.name} (${"%.1f".format(c.lengthM / 1000)} km)") }
+        try { val c = if (com.trackforge.core.io.ShareLink.isLink(text)) com.trackforge.core.io.ShareLink.decode(text) else Importers.auto(text, fallbackName); store.save(c); refreshCircuits(); toast("Importé : ${c.name} (${"%.1f".format(c.lengthM / 1000)} km)") }
         catch (e: Exception) { toast("Import impossible : ${e.message}") }
     }
 
@@ -592,8 +594,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selectedEdge = null; refreshOverlays()
     }
 
-    fun clearCache() { overpass.clear(); dem.clear() }
-    fun cacheSize() = overpass.cacheSizeBytes() + dem.sizeBytes()
+    fun clearCache() { overpass.clear(); dem.clear(); tex.clear() }
+    fun cacheSize() = overpass.cacheSizeBytes() + dem.sizeBytes() + tex.sizeBytes()
     fun reloadMapStyle() { map.loadStyle() }
 
     // Must stay LAST: Kotlin runs initializers in declaration order, and these calls use every property above.

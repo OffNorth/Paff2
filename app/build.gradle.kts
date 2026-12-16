@@ -12,8 +12,8 @@ android {
         applicationId = "com.trackforge.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "0.2.0"
+        versionCode = 13
+        versionName = "0.3.0"
         // arm64 + armv7 cover real phones/tablets; add "x86_64" for emulators.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -52,5 +52,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.maplibre.gl:android-sdk:11.5.2")
+    implementation("com.google.zxing:core:3.5.3")   // génération de QR code uniquement (pur Java)
     testImplementation("junit:junit:4.13.2")
 }

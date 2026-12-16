@@ -9,9 +9,9 @@ object MapStyle {
     const val CYAN = "#22D3EE"
 
     fun build(prefs: com.trackforge.app.data.Prefs, satellite: Boolean, terrain: Boolean): String =
-        build(prefs.tileUrl, prefs.satelliteUrl, prefs.demUrl, satellite, terrain)
+        build(prefs.tileUrl, prefs.satelliteUrl, prefs.demUrl, satellite, terrain, light = prefs.themeMode == 2)
 
-    fun build(tileUrl: String, satelliteUrl: String, demUrl: String, satellite: Boolean, terrain: Boolean): String {
+    fun build(tileUrl: String, satelliteUrl: String, demUrl: String, satellite: Boolean, terrain: Boolean, light: Boolean = false): String {
         val satOk = satelliteUrl.isNotBlank()
         val showSat = satellite && satOk
         val dem = demUrl.isNotBlank() && terrain
@@ -25,8 +25,9 @@ object MapStyle {
             for (id in MapIds.SOURCES) append(",").append(gj(id))
         }
         val layers = buildString {
-            append("""{"id":"bg","type":"background","paint":{"background-color":"#0e1013"}}""")
+            append("""{"id":"bg","type":"background","paint":{"background-color":"${if (light) "#f4f6f9" else "#0e1013"}"}}""")
             if (showSat) append(""",{"id":"sat","type":"raster","source":"sat","paint":{"raster-brightness-max":0.8}}""")
+            else if (light) append(""",{"id":"base","type":"raster","source":"base","paint":{"raster-brightness-max":1.0,"raster-saturation":-0.5}}""")
             else append(""",{"id":"base","type":"raster","source":"base","paint":{"raster-brightness-max":0.42,"raster-brightness-min":0.0,"raster-saturation":-0.85,"raster-contrast":0.25}}""")
             append(""",{"id":"roads-casing","type":"line","source":"roads","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#000000","line-opacity":0.7,"line-width":["interpolate",["linear"],["zoom"],10,1.5,14,4,18,11]}}""")
             append(""",{"id":"roads","type":"line","source":"roads","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":$classColor,"line-width":["interpolate",["linear"],["zoom"],10,0.8,14,2.4,18,7]}}""")

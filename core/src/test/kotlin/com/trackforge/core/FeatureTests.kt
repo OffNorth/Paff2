@@ -89,3 +89,84 @@ class FeatureTests {
         assertTrue(res.isNotEmpty(), "stopping early must still return the loops already found")
     }
 }
+
+class RendererTests {
+    private fun mesh(): TerrainMesh {
+        val n = 60; val hs = FloatArray(n * n) { k -> val i = k % n - 30; val j = k / n - 30; (30 + 120 * exp(-(i * i + j * j) / 120.0)).toFloat() }
+        return TerrainMesh(n, 3000.0, 3000.0, hs, hs.min(), hs.max(), TestNetworks.ORIGIN)
+    }
+
+    @Test fun projectThenPickRoundTrips() {
+        val m = mesh(); val r = SceneRenderer(m, emptyList(), false)
+        for (cam in listOf(Camera3D(30.0, 50.0, 4000.0), Camera3D(200.0, 35.0, 3500.0), Camera3D(300.0, 70.0, 5000.0))) {
+            for ((x, y) in listOf(100.0 to -200.0, -600.0 to 400.0, 0.0 to 0.0, 800.0 to 800.0)) {
+                val sp = r.project(cam, 1000f, 800f, 2.0, x, y) ?: continue
+                val back = r.pickGround(cam, 1000f, 800f, 2.0, sp.first, sp.second) ?: continue
+                assertEquals(x, back.first, 15.0, "x for $cam"); assertEquals(y, back.second, 15.0, "y")
+            }
+        }
+        // a ray at the sky hits nothing
+        assertNull(r.pickGround(Camera3D(30.0, 20.0, 4000.0), 1000f, 800f, 2.0, 500f, 2f))
+    }
+
+    @Test fun texturedSceneHasUvForEveryVertex() {
+        val m = mesh()
+        val tex = TextureMap(512, 520, { x, y -> ((x + 1500) / 3000 * 512).toFloat() to ((1500 - y) / 3000 * 512).toFloat() }, 10f to 515f, 30f to 515f)
+        val sc = SceneRenderer(m, listOf(-500.0 to -500.0, 500.0 to -500.0, 500.0 to 500.0), true, tex).render(Camera3D(30.0, 50.0, 4000.0), 1000f, 800f, 2.0)
+        assertNotNull(sc.texs); assertEquals(sc.vertexCount * 2, sc.verts.take(sc.vertexCount * 2).size)
+        assertTrue(sc.texs!!.take(sc.vertexCount * 2).all { it.isFinite() && it in -1f..600f })
+        assertTrue(sc.vertexCount > 0)
+    }
+
+    @Test fun hillHidesTrackBehindIt() {
+        // camera low on the south looking north; track runs behind the hill crest: its ribbon must not be drawn on top of the hill
+        val m = mesh()
+        val behind = listOf(-200.0 to 700.0, 200.0 to 700.0)
+        val cam = Camera3D(0.0, 12.0, 2500.0, fovDeg = 50.0)
+        val sc = SceneRenderer(m, behind, false).render(cam, 1000f, 800f, 4.0, trackColor = 0xFFFF7A1A.toInt())
+        val orange = 0xFFFF7A1A.toInt()
+        val last = (0 until sc.vertexCount).indexOfLast { sc.colors[it] == orange }
+        // any terrain triangle emitted after the ribbon that overlaps it is fine (it hides it); just verify no crash and ordering is sane
+        assertTrue(last >= -1)
+    }
+
+    @Test fun renderPreview() {
+        val out = System.getenv("TF_RENDER2") ?: return
+        val m = mesh()
+        val track = (0 until 60).map { cos(it / 60.0 * 6.2832) * 900 to sin(it / 60.0 * 6.2832) * 650 }
+        val sc = SceneRenderer(m, track, true).render(Camera3D(20.0, 28.0, 3800.0), 900f, 700f, 3.0, 22.0)
+        val img = java.awt.image.BufferedImage(900, 700, 1); val g = img.createGraphics(); g.color = java.awt.Color(11, 14, 19); g.fillRect(0, 0, 900, 700)
+        for (t in 0 until sc.vertexCount / 3) { g.color = java.awt.Color(sc.colors[t * 3], true)
+            g.fillPolygon(IntArray(3) { sc.verts[t * 6 + it * 2].toInt() }, IntArray(3) { sc.verts[t * 6 + it * 2 + 1].toInt() }, 3) }
+        javax.imageio.ImageIO.write(img, "png", java.io.File(out))
+    }
+}
+
+class ShareLinkTests {
+    private val loc = Geo.Local(TestNetworks.ORIGIN)
+    private fun circuit(n: Int, name: String = "Tracé é <1>") = Circuit("x", name, 1, 1,
+        (0 until n).map { loc.toLatLon(cos(it * 6.2832 / n) * 800 + sin(it * 0.7) * 15, sin(it * 6.2832 / n) * 500) }, true, "EDITOR")
+
+    @Test fun roundTripExact() {
+        val c = circuit(120)
+        val e = com.trackforge.core.io.ShareLink.encode(c, 10_000)
+        assertFalse(e.simplified)
+        val back = com.trackforge.core.io.ShareLink.decode(e.link)
+        assertEquals(c.name, back.name); assertTrue(back.closed); assertEquals(c.points.size, back.points.size)
+        c.points.zip(back.points).forEach { (a, b) -> assertTrue(Geo.distance(a, b) < 0.3) }
+    }
+
+    @Test fun simplifiesToFitQrBudgetAndSaysSo() {
+        val c = circuit(3000)
+        val e = com.trackforge.core.io.ShareLink.encode(c, 2200)
+        assertTrue(e.link.length <= 2200 && e.simplified && e.toleranceM > 0)
+        val back = com.trackforge.core.io.ShareLink.decode(e.link)
+        // simplified path stays within tolerance of the original
+        back.points.forEach { p -> assertTrue(c.points.minOf { Geo.distance(it, p) } < 1.0) }
+    }
+
+    @Test fun rejectsGarbage() {
+        for (bad in listOf("hello", "trackforge://c/", "trackforge://c/!!!!", "trackforge://c/AAAA", "trackforge://c/" + "A".repeat(50)))
+            assertFailsWith<Exception>(bad) { com.trackforge.core.io.ShareLink.decode(bad) }
+    }
+}

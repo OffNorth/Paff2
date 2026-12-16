@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.2.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.3.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -170,3 +170,13 @@ Voir `server/README.md` (docker-compose + HTTPS Caddy + script `check.sh`). Non 
 - **CI** (`.github/workflows/ci.yml`) : tests, lint, APK, validation du style, backend, démarrage sur émulateur.
 
 Non réalisé (honnêtement) : texture satellite sur le relief 3D, moteur 3D OpenGL, déplacement de points depuis la 3D, partage par QR code / lien, thème clair, anglais, mise en page tablette, et surtout le test sur appareil réel (à faire par l'utilisateur).
+
+## Nouveautés v0.3.0
+
+- **Moteur 3D refait** : rendu GPU (`drawVertices`, rastérisé par le GPU d'Android) avec un parcours des cellules du relief dans l'ordre arrière → avant (plus aucun tri), sommets projetés une seule fois par image, maillage 128×128. Ce n'est pas un pipeline OpenGL ES « brut » (non testable sans appareil) : le gain visé est CPU.
+- **Texture** sur le relief : carte OSM, ou satellite si une URL de tuiles est renseignée dans Réglages (respecter les conditions du fournisseur).
+- **Déplacer des points depuis la 3D** : mode « Déplacer des points » (toucher un point, puis l'endroit du relief) → « Ouvrir dans l'éditeur ». Le tracé est alors marqué modifié manuellement.
+- **Partage par lien / QR** : `trackforge://c/…` (polyline compressée ; simplification annoncée si nécessaire, sans altitude ni réglages). Ouvre l'app depuis un QR scanné avec l'appareil photo (si le lecteur accepte les liens personnalisés), ou « Importer un lien » depuis le presse-papiers.
+- **Thème** sombre / clair / système (fond de carte adapté en mode clair) ; panneaux limités à 640 dp de large sur tablette.
+
+Non réalisé : traduction anglaise (toutes les chaînes sont écrites en dur en français dans le code : une traduction propre demande une extraction complète vers `strings.xml`), pipeline OpenGL ES natif, test sur appareil réel.

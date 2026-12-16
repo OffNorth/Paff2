@@ -14,14 +14,14 @@ class MapJsonTest {
     private val tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
     @Test fun styleIsConsistent() {
-        for ((sat, dem) in listOf(false to false, true to false, true to true)) {
-            val json = Json.parseToJsonElement(MapStyle.build(tiles, "https://example.org/sat/{z}/{x}/{y}.jpg", if (dem) "https://example.org/dem/{z}/{x}/{y}.png" else "", sat, dem)).jsonObject
+        for ((sat, dem, light) in listOf(Triple(false, false, false), Triple(true, false, false), Triple(true, true, false), Triple(false, false, true))) {
+            val json = Json.parseToJsonElement(MapStyle.build(tiles, "https://example.org/sat/{z}/{x}/{y}.jpg", if (dem) "https://example.org/dem/{z}/{x}/{y}.png" else "", sat, dem, light)).jsonObject
             val sources = json["sources"]!!.jsonObject.keys
             val layers = json["layers"]!!.jsonArray.map { it.jsonObject }
             assertEquals(layers.size, layers.map { it["id"]!!.jsonPrimitive.content }.toSet().size)
             for (l in layers) l["source"]?.jsonPrimitive?.content?.let { assertTrue("missing source $it", it in sources) }
             for (id in MapIds.SOURCES) assertTrue(id in sources)
-            File("build/style-${sat}-${dem}.json").apply { parentFile.mkdirs() }.writeText(json.toString())
+            File("build/style-${sat}-${dem}${if (light) "-light" else ""}.json").apply { parentFile.mkdirs() }.writeText(json.toString())
         }
     }
 

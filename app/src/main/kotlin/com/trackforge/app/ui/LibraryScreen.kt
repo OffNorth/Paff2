@@ -107,6 +107,10 @@ fun LibraryScreen(vm: AppViewModel) {
         Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Mes circuits", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             FilledTonalButton({ importer.launch(arrayOf("*/*")) }) { Icon(Icons.Default.FileOpen, null); Spacer(Modifier.width(6.dp)); Text("Importer GPX / GeoJSON") }
+            OutlinedButton({
+                val clip = (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                if (com.trackforge.core.io.ShareLink.isLink(clip)) vm.importText(clip, "Lien") else vm.toast("Copiez d'abord un lien trackforge://… dans le presse-papiers")
+            }) { Icon(Icons.Default.Link, null); Spacer(Modifier.width(6.dp)); Text("Importer un lien") }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (vm.circuits.isEmpty()) item {

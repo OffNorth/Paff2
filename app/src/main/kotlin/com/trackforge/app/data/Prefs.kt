@@ -16,6 +16,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("nominatim", null) ?: "https://nominatim.openstreetmap.org/search"
         set(v) = sp.edit().putString("nominatim", v).apply()
 
+    /** 0 = système, 1 = sombre (défaut, style sport auto), 2 = clair. */
+    var themeMode: Int
+        get() = sp.getInt("theme", 1)
+        set(v) = sp.edit().putInt("theme", v).apply()
+
     var tileUrl: String
         get() = sp.getString("tiles", null) ?: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         set(v) = sp.edit().putString("tiles", v).apply()
