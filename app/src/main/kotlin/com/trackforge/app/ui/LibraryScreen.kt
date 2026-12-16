@@ -65,7 +65,11 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
                     if (vm.beamBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Terrain, null)
                     Spacer(Modifier.width(6.dp)); Text(if (haveTerrain) "Relief + bâtiments inclus dans BeamNG ✓" else "BeamNG : inclure relief + bâtiments OSM (réseau)")
                 }
-                Text("BeamNG : export intermédiaire (axe, DecalRoad, emprise terrain, heightmap 16 bits et volumes de bâtiments si demandés ; les assets BeamNG — arbres, bâtiments du jeu — ne sont pas utilisés : voir asset_mapping.template.json). Ce n'est pas une map jouable ; voir README_BEAMNG.txt dans l'archive.",
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(vm.beamFakeScenery, { vm.beamFakeScenery = it })
+                    Text("BeamNG : décor fictif si OSM n'en a pas (stands, tribune, arbres, lampadaires, maisons — marqué FICTIF)", style = MaterialTheme.typography.bodySmall)
+                }
+                Text("BeamNG : export intermédiaire (route lissée tous les ~5 m sans sortir de la chaussée + ruban road_mesh.obj, DecalRoad, emprise terrain, heightmap 16 bits et volumes de bâtiments si demandés ; les assets BeamNG — arbres, bâtiments du jeu — ne sont pas utilisés : voir asset_mapping.template.json). Ce n'est pas une map jouable ; voir README_BEAMNG.txt dans l'archive.",
                     style = MaterialTheme.typography.labelSmall, color = Muted)
             }
         })

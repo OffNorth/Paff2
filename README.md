@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.6.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.7.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -197,3 +197,10 @@ Non réalisé : traduction anglaise (toutes les chaînes sont écrites en dur en
 Dans « Relief 3D réel », le tracé orange est remplacé par une route : bitume sombre, lignes de rive blanches, ligne centrale en pointillés et ligne d'arrivée à damier. Le chip « Route réaliste » permet de revenir au tracé surligné. De loin, la route est élargie pour rester visible. Les triangles qui passent derrière la caméra sont désormais découpés au lieu d'être supprimés (plus de trous au sol en vue de survol).
 
 Limites : la largeur vient du réglage du circuit (pas de la largeur OSM), les lignes sont dessinées de façon uniforme (pas de marquages réels OSM), et le rendu n'a été vérifié ici que sur des images de synthèse, pas sur téléphone.
+
+## Nouveautés v0.7.0 — route lissée et décor fictif pour BeamNG
+
+- **Route lissée** : l'axe OSM (segments droits, angles vifs) est rééchantillonné tous les ~5 m puis lissé (relaxation puis « fairing » bi-laplacien). Aucun point ne s'écarte de plus de min(largeur/2, 3 m) de la route réelle : on reste sur la chaussée. L'altitude est lissée sur 40 m (supprime les marches du MNT, n'ajoute jamais de relief). Si le circuit n'a pas d'altitude mais que le relief réel a été téléchargé, la route prend l'altitude du terrain sous elle. Le DecalRoad utilise cet axe lissé. Nouveaux fichiers : `data/centerline_smooth_local.csv` et `data/road_mesh.obj` (ruban de route à importer comme mesh). Le `manifest.json` donne l'écart max, le rayon mini avant/après et la pente max avant/après.
+- **Décor fictif** (case cochée par défaut dans l'export) : si OSM n'a aucun décor ou n'a pas été interrogé, l'export ajoute des stands et une tribune près de la ligne de départ, des maisons, des arbres et des lampadaires, tous placés hors de la route. C'est marqué **FICTIF** partout : `source: "FICTIF"`, identifiants négatifs `fakeId`, types `fictif_*`, hauteurs `heightKnown: false`, avertissement dans le manifest et dans le README de l'archive. Ce décor ne représente pas le lieu réel.
+
+Limites : le lissage arrondit les angles d'une route de ville sans la rendre praticable à haute vitesse ; l'archive reste un export intermédiaire, pas une map jouable, et elle n'a pas été chargée dans BeamNG ici.

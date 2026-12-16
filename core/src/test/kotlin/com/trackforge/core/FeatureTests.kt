@@ -312,3 +312,90 @@ class RealisticRoadTests {
         for (i in 0 until b.vertexCount * 2) assertTrue(b.verts[i].isFinite())
     }
 }
+
+class SmoothRoadTests {
+    private fun square(s: Double): Pair<List<Double>, List<Double>> =
+        listOf(0.0, s, s, 0.0, 0.0) to listOf(0.0, 0.0, s, s, 0.0)
+
+    @Test fun roundsSharpCornersWithinDeviation() {
+        val (x, y) = square(300.0)
+        val r = com.trackforge.core.export.RoadSmoother.smooth(x, y, null, true, maxDeviationM = 3.0)
+        assertTrue(r.minRadiusBeforeM < 5.0, "OSM corner is sharp: ${r.minRadiusBeforeM}")
+        assertTrue(r.minRadiusAfterM > 5.0, "smoothed radius ${r.minRadiusAfterM}")
+        assertTrue(r.maxDeviationM <= 3.0 + 1e-9)
+        assertEquals(r.xs.first(), r.xs.last(), 1e-9); assertEquals(r.ys.first(), r.ys.last(), 1e-9)
+        for (i in 1 until r.size) { val d = hypot(r.xs[i] - r.xs[i - 1], r.ys[i] - r.ys[i - 1]); assertTrue(d in 1.0..6.0, "spacing $d") }
+    }
+
+    @Test fun openRoadKeepsEndsAndSmoothsGrade() {
+        val x = (0..40).map { it * 25.0 }; val y = x.map { 0.0 }
+        val z = x.indices.map { if (it % 2 == 0) 0.0 else 4.0 }   // DEM-like steps: 16 % grade
+        val r = com.trackforge.core.export.RoadSmoother.smooth(x, y, z, false)
+        assertEquals(0.0, r.xs.first(), 1e-9); assertEquals(1000.0, r.xs.last(), 1e-9)
+        assertTrue(r.maxGradePct!! < r.maxGradeBeforePct!! / 2, "grade ${r.maxGradeBeforePct} -> ${r.maxGradePct}")
+        assertTrue(r.zs!!.all { it in 0.0..4.0 }, "never adds relief")
+    }
+}
+
+class FakeSceneryTests {
+    private fun ring(): Pair<DoubleArray, DoubleArray> {
+        val n = 300
+        val xs = DoubleArray(n + 1) { cos(it * 2 * PI / n) * 400 }; val ys = DoubleArray(n + 1) { sin(it * 2 * PI / n) * 250 }
+        return xs to ys
+    }
+    private fun dist(xs: DoubleArray, ys: DoubleArray, x: Double, y: Double): Double {
+        var b = Double.MAX_VALUE
+        for (k in 0 until xs.size - 1) {
+            val dx = xs[k + 1] - xs[k]; val dy = ys[k + 1] - ys[k]; val t = (((x - xs[k]) * dx + (y - ys[k]) * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+            b = min(b, hypot(x - xs[k] - dx * t, y - ys[k] - dy * t))
+        }
+        return b
+    }
+
+    @Test fun placesEverythingClearOfTheRoadAndIsLabelled() {
+        val (xs, ys) = ring(); val loc = Geo.Local(TestNetworks.ORIGIN); val w = 10.0
+        val r = com.trackforge.core.export.FakeScenery.generate(xs, ys, true, w, loc, 42)
+        val f = r.features
+        assertTrue(r.pits && r.grandstand, "pits ${r.pits} stand ${r.grandstand}")
+        assertTrue(f.trees.size > 100 && f.lamps.size > 20 && f.buildings.size >= 3, "trees ${f.trees.size} lamps ${f.lamps.size} b ${f.buildings.size}")
+        for (t in f.trees) assertTrue(dist(xs, ys, loc.x(t.pos), loc.y(t.pos)) >= w / 2 + 4.9)
+        for (l in f.lamps) assertTrue(dist(xs, ys, loc.x(l.pos), loc.y(l.pos)) >= w / 2 + 0.9)
+        for (b in f.buildings) {
+            assertTrue(b.id < 0 && b.kind.startsWith("fictif_") && !b.heightKnown)
+            for (p in b.footprint) assertTrue(dist(xs, ys, loc.x(p), loc.y(p)) >= w / 2 + 1, "building ${b.kind} on the road")
+        }
+        val again = com.trackforge.core.export.FakeScenery.generate(xs, ys, true, w, loc, 42).features
+        assertEquals(f.trees.size, again.trees.size)
+    }
+
+    @Test fun exporterUsesSmoothRoadAndFakeOnlyWhenAsked() {
+        val loc = Geo.Local(TestNetworks.ORIGIN)
+        val pts = listOf(loc.toLatLon(0.0, 0.0), loc.toLatLon(500.0, 0.0), loc.toLatLon(500.0, 300.0), loc.toLatLon(0.0, 300.0))
+        val c = Circuit("f", "Carré", 1, 1, pts, true, "EDITOR")
+        val plain = BeamNgExporter.export(c)
+        assertFalse(plain.keys.any { it.endsWith("buildings.obj") })
+        assertTrue(plain.keys.any { it.endsWith("centerline_smooth_local.csv") } && plain.keys.any { it.endsWith("road_mesh.obj") })
+        val road = String(plain.entries.first { it.key.endsWith("items.level.json") }.value)
+        assertTrue(Regex("\\[[-0-9.]+,[-0-9.]+,[-0-9.]+,[-0-9.]+]").findAll(road).count() > 100, "smoothed DecalRoad has many nodes")
+        val fake = BeamNgExporter.export(c, fakeSceneryIfMissing = true)
+        val man = String(fake.entries.first { it.key.endsWith("manifest.json") }.value)
+        assertTrue(man.contains("FICTIF") && man.contains("roadSmoothing"))
+        val pl = String(fake.entries.first { it.key.endsWith("scenery_placements.json") }.value)
+        assertTrue(pl.contains("\"source\": \"FICTIF\"") && pl.contains("fakeId") && !pl.contains("osmWayId"))
+        val mesh = String(fake.entries.first { it.key.endsWith("road_mesh.obj") }.value)
+        assertTrue(mesh.lines().count { it.startsWith("f ") } > 100)
+    }
+}
+
+/** Writes a sample BeamNG export (smoothed road + fictional scenery) when TF_BEAM_DEMO=<dir> is set. */
+class BeamDemoWriter {
+    @Test fun write() {
+        val dir = System.getenv("TF_BEAM_DEMO") ?: return
+        val loc = Geo.Local(TestNetworks.ORIGIN)
+        val raw = listOf(0.0 to 0.0, 420.0 to 0.0, 470.0 to 60.0, 470.0 to 200.0, 300.0 to 260.0, 260.0 to 180.0, 120.0 to 200.0, 0.0 to 260.0, -40.0 to 120.0)
+        val c = Circuit("demo", "Démo lissage", 1, 1, raw.map { loc.toLatLon(it.first, it.second) }, true, "EDITOR")
+        val files = BeamNgExporter.export(c, fakeSceneryIfMissing = true)
+        java.io.File(dir).mkdirs()
+        for ((k, v) in files) { val f = java.io.File(dir, k.substringAfter('/')); f.parentFile.mkdirs(); f.writeBytes(v) }
+    }
+}

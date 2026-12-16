@@ -526,6 +526,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var beamTerrain by mutableStateOf<Pair<String, com.trackforge.core.terrain.HeightField>?>(null)
     var beamFeatures by mutableStateOf<Pair<String, com.trackforge.core.osm.OsmFeatures>?>(null)
     var beamBusy by mutableStateOf(false)
+    /** BeamNG: add a clearly labelled fictional scenery when OSM has none (or wasn't fetched). */
+    var beamFakeScenery by mutableStateOf(true)
 
     fun fetchBeamTerrain(c: Circuit) {
         viewModelScope.launch {
@@ -551,7 +553,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ExportFormat.GPX -> f.writeText(GpxExporter.export(c))
             ExportFormat.GEOJSON -> f.writeText(GeoJsonExporter.export(c))
             ExportFormat.KML -> f.writeText(KmlExporter.export(c))
-            ExportFormat.BEAMNG -> f.writeBytes(BeamNgExporter.zip(BeamNgExporter.export(c, beamTerrain?.takeIf { it.first == c.id }?.second, features = beamFeatures?.takeIf { it.first == c.id }?.second)))
+            ExportFormat.BEAMNG -> f.writeBytes(BeamNgExporter.zip(BeamNgExporter.export(c, beamTerrain?.takeIf { it.first == c.id }?.second, features = beamFeatures?.takeIf { it.first == c.id }?.second, fakeSceneryIfMissing = beamFakeScenery)))
         }
         return f
     }
