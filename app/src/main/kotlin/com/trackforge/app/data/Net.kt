@@ -127,10 +127,14 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
         val endpoints = prefs.overpassEndpoints
         var lastError: NetworkException? = null
         delay(400)
-        for (round in 0 until 1) {
-            for (endpoint in endpoints) {
+        // start from a different mirror on each tile (spreads the load), two rounds with a pause in between
+        val start = (b.center.lat * 1000 + b.center.lon * 1000).toInt().let { Math.floorMod(it, endpoints.size) }
+        val ordered = endpoints.drop(start) + endpoints.take(start)
+        for (round in 0 until 2) {
+            if (round > 0) delay(3000)
+            for (endpoint in ordered) {
                 try {
-                    val text = Http.request(endpoint, "POST", "data=" + URLEncoder.encode(query, "UTF-8"), timeoutMs = 90_000)
+                    val text = Http.request(endpoint, "POST", "data=" + URLEncoder.encode(query, "UTF-8"), timeoutMs = 60_000)
                     Overpass.describeError(text)?.let { throw NetworkException(it) }
                     f.writeText(text)
                     return RoadsResult(Overpass.parse(text, classes), false, false)
@@ -142,7 +146,7 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
             }
         }
         if (f.exists()) return RoadsResult(Overpass.parse(f.readText(), classes), true, true)   // stale cache beats nothing
-        throw NetworkException("${lastError?.message ?: "échec du téléchargement"} (${endpoints.size} serveur(s) essayé(s)).")
+        throw NetworkException("${lastError?.message ?: "échec du téléchargement"} (${endpoints.size} serveurs, 2 passes). Les zones déjà chargées restent en cache : réessayez dans une minute.")
     }
 
     fun cacheSizeBytes() = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L

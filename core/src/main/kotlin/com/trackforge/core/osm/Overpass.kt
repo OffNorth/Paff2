@@ -30,10 +30,12 @@ object Overpass {
         "https://overpass.kumi.systems/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "https://overpass.osm.ch/api/interpreter",
+        "https://overpass.openstreetmap.fr/api/interpreter",
     )
 
     /** Largest area requested in a single Overpass query: bigger zones are split into tiles. */
-    const val MAX_TILE_KM2 = 10.0
+    const val MAX_TILE_KM2 = 5.0
 
     /** Splits [b] into a grid of tiles of at most ~[maxKm2] km² each (row-major order). */
     fun tiles(b: BBox, maxKm2: Double = MAX_TILE_KM2): List<BBox> {
