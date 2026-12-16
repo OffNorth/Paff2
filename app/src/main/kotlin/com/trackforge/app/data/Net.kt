@@ -57,43 +57,67 @@ private fun sha1(s: String) = MessageDigest.getInstance("SHA-1").digest(s.toByte
 
 data class RoadsResult(val ways: List<RoadWay>, val fromCache: Boolean, val stale: Boolean)
 
-/** Overpass client: area limit, on-disk cache (offline reuse), mirrors fallback, throttling-friendly retries. */
+/**
+ * Overpass client: big areas are split into tiles of ≤ 10 km² (each cached on its own, so a retry only
+ * re-downloads what is missing), several mirrors are tried with back-off, and the real server message is surfaced.
+ */
 class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
     init { cacheDir.mkdirs() }
 
     fun areaOk(b: BBox) = b.areaKm2 <= Overpass.MAX_AREA_KM2
 
-    /** Cache key uses a coarse snapped bbox so small pans reuse downloads. */
     private fun key(b: BBox, classes: Set<RoadClass>): String {
-        fun s(d: Double) = String.format(Locale.US, "%.3f", d)
+        fun s(d: Double) = String.format(Locale.US, "%.4f", d)
         return sha1("${s(b.south)}|${s(b.west)}|${s(b.north)}|${s(b.east)}|${classes.map { it.name }.sorted()}")
     }
 
-    suspend fun roads(bbox: BBox, classes: Set<RoadClass>, forceRefresh: Boolean = false): RoadsResult = withContext(Dispatchers.IO) {
+    suspend fun roads(
+        bbox: BBox, classes: Set<RoadClass>, forceRefresh: Boolean = false, onProgress: (String) -> Unit = {},
+    ): RoadsResult = withContext(Dispatchers.IO) {
         require(areaOk(bbox)) { "Zone trop grande (${"%.1f".format(bbox.areaKm2)} km², max ${Overpass.MAX_AREA_KM2.toInt()} km²). Zoomez." }
-        val f = File(cacheDir, key(bbox, classes) + ".json")
+        val tiles = Overpass.tiles(bbox)
+        val ways = LinkedHashMap<Long, com.trackforge.core.osm.RoadWay>()
+        var allCached = true; var anyStale = false
+        for ((i, t) in tiles.withIndex()) {
+            if (tiles.size > 1) onProgress("Routes OSM : zone ${i + 1}/${tiles.size}…") else onProgress("Téléchargement des routes…")
+            val r = try { tile(t, classes, forceRefresh) } catch (e: NetworkException) {
+                throw NetworkException((if (tiles.size > 1) "Zone ${i + 1}/${tiles.size} : " else "") + e.message +
+                    (if (tiles.size > 1 && i > 0) " Réessayez : les zones déjà téléchargées sont conservées." else ""), e.retryable)
+            }
+            if (!r.fromCache) allCached = false
+            if (r.stale) anyStale = true
+            r.ways.forEach { ways.putIfAbsent(it.id, it) }   // ways crossing tile borders come back from both tiles
+        }
+        RoadsResult(ways.values.toList(), allCached, anyStale)
+    }
+
+    private suspend fun tile(b: BBox, classes: Set<RoadClass>, force: Boolean): RoadsResult {
+        val f = File(cacheDir, key(b, classes) + ".json")
         val ttl = prefs.cacheDays * 86_400_000L
         val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < ttl
-        if (fresh && !forceRefresh) return@withContext RoadsResult(Overpass.parse(f.readText(), classes), true, false)
+        if (fresh && !force) return RoadsResult(Overpass.parse(f.readText(), classes), true, false)
 
-        val query = Overpass.buildQuery(bbox, classes)
+        val query = Overpass.buildQuery(b, classes, timeoutS = 45)
+        val endpoints = prefs.overpassEndpoints
         var lastError: NetworkException? = null
-        for ((attempt, endpoint) in (prefs.overpassEndpoints + prefs.overpassEndpoints).withIndex()) {
-            if (attempt >= 4) break
-            try {
-                val body = "data=" + URLEncoder.encode(query, "UTF-8")
-                val text = Http.request(endpoint, "POST", body, timeoutMs = 90_000)
-                if (!text.trimStart().startsWith("{")) throw NetworkException("Réponse Overpass invalide (quota ?).")
-                f.writeText(text)
-                return@withContext RoadsResult(Overpass.parse(text, classes), false, false)
-            } catch (e: NetworkException) {
-                lastError = e
-                if (!e.retryable) break
-                delay(1500L * (attempt + 1))
+        delay(400)
+        for (round in 0 until 2) {
+            for (endpoint in endpoints) {
+                try {
+                    val text = Http.request(endpoint, "POST", "data=" + URLEncoder.encode(query, "UTF-8"), timeoutMs = 90_000)
+                    Overpass.describeError(text)?.let { throw NetworkException(it) }
+                    f.writeText(text)
+                    return RoadsResult(Overpass.parse(text, classes), false, false)
+                } catch (e: NetworkException) {
+                    lastError = e
+                    if (!e.retryable) throw e
+                    delay(800)
+                }
             }
+            if (round == 0) delay(4000)
         }
-        if (f.exists()) return@withContext RoadsResult(Overpass.parse(f.readText(), classes), true, true)   // stale cache beats nothing
-        throw lastError ?: NetworkException("Échec du téléchargement des routes.")
+        if (f.exists()) return RoadsResult(Overpass.parse(f.readText(), classes), true, true)   // stale cache beats nothing
+        throw NetworkException("${lastError?.message ?: "échec du téléchargement"} (${endpoints.size} serveur(s) essayé(s)).")
     }
 
     fun cacheSizeBytes() = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L

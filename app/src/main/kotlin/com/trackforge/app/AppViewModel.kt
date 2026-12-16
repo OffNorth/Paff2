@@ -95,7 +95,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         roadsJob = viewModelScope.launch {
             roadsLoading = true; roadStatus = "Téléchargement des routes…"
             try {
-                val res = overpass.roads(b, roadClasses, force)
+                val res = overpass.roads(b, roadClasses, force) { roadStatus = it }
                 val g = withContext(Dispatchers.Default) { RoadGraph.build(res.ways) }
                 graph = g
                 selectedEdge = null
@@ -354,7 +354,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (bbox.areaKm2 > Overpass.MAX_AREA_KM2) throw IllegalStateException("Rayon trop grand pour Overpass (${"%.0f".format(bbox.areaKm2)} km²)")
                 genProgress = "Téléchargement du réseau routier…"
                 val classes = if (genType == CircuitType.RALLY) roadClasses + RoadClass.TRACK else roadClasses
-                val res = overpass.roads(bbox, classes)
+                val res = overpass.roads(bbox, classes) { genProgress = it }
                 genProgress = "Construction du graphe…"
                 val g = withContext(Dispatchers.Default) { RoadGraph.build(res.ways) }
                 val gen = Generator(g)

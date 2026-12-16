@@ -361,3 +361,23 @@ class DemoFiles {
         }
     }
 }
+
+class OverpassHelperTests {
+    @Test fun tilesCoverTheBoxAndStaySmall() {
+        val b = com.trackforge.core.geo.BBox.around(TestNetworks.ORIGIN, 3800.0)
+        val t = Overpass.tiles(b)
+        assertTrue(t.size > 1)
+        assertTrue(t.all { it.areaKm2 <= Overpass.MAX_TILE_KM2 * 1.05 }, "tile areas ${t.map { it.areaKm2 }}")
+        assertEquals(b.south, t.minOf { it.south }, 1e-9); assertEquals(b.north, t.maxOf { it.north }, 1e-9)
+        assertEquals(b.west, t.minOf { it.west }, 1e-9); assertEquals(b.east, t.maxOf { it.east }, 1e-9)
+        assertEquals(1, Overpass.tiles(com.trackforge.core.geo.BBox.around(TestNetworks.ORIGIN, 1000.0)).size)
+    }
+
+    @Test fun describesServerErrors() {
+        assertNull(Overpass.describeError("""{"elements":[]}"""))
+        assertTrue(Overpass.describeError("""{"remark":"runtime error: Query timed out in \"query\" at line 3","elements":[]}""")!!.contains("timed out"))
+        assertTrue(Overpass.describeError("<html><body><h1>429 Too Many Requests</h1></body></html>")!!.contains("limite"))
+        assertTrue(Overpass.describeError("<html><title>504 Gateway Time-out</title></html>")!!.contains("délai"))
+        assertNotNull(Overpass.describeError(""))
+    }
+}

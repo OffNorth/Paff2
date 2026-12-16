@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.1.3.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.1.4.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -75,7 +75,7 @@ Tout est dans l'onglet **Réglages** (et surchargeable par `Prefs`).
 
 | Service | Défaut | Pour un usage sérieux |
 |---|---|---|
-| Overpass | `overpass-api.de`, `overpass.kumi.systems` (repli automatique) | Votre propre instance Overpass, ou le backend ci-dessous |
+| Overpass | 4 miroirs publics essayés à tour de rôle ; zones > 10 km² découpées en tuiles mises en cache séparément | Votre propre instance Overpass, ou le backend ci-dessous |
 | Tuiles | `tile.openstreetmap.org` | Un fournisseur de tuiles ou un serveur auto-hébergé : la [politique d'usage OSM](https://operations.osmfoundation.org/policies/tiles/) interdit l'usage intensif |
 | Nominatim | `nominatim.openstreetmap.org` (1 requête/s respectée) | Instance dédiée |
 | Altitude | API compatible Open-Meteo (Copernicus DEM, ≈ 90 m) | Instance auto-hébergée ou MNT local |

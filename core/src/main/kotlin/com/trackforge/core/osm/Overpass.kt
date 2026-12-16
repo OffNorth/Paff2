@@ -28,7 +28,42 @@ object Overpass {
     val DEFAULT_ENDPOINTS = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
+
+    /** Largest area requested in a single Overpass query: bigger zones are split into tiles. */
+    const val MAX_TILE_KM2 = 10.0
+
+    /** Splits [b] into a grid of tiles of at most ~[maxKm2] km² each (row-major order). */
+    fun tiles(b: BBox, maxKm2: Double = MAX_TILE_KM2): List<BBox> {
+        val n = Math.ceil(Math.sqrt(b.areaKm2 / maxKm2)).toInt().coerceAtLeast(1)
+        val out = ArrayList<BBox>(n * n)
+        val dLat = (b.north - b.south) / n; val dLon = (b.east - b.west) / n
+        for (r in 0 until n) for (c in 0 until n)
+            out.add(BBox(b.south + r * dLat, b.west + c * dLon, b.south + (r + 1) * dLat, b.west + (c + 1) * dLon))
+        return out
+    }
+
+    /**
+     * Returns a human-readable reason when [body] is not a usable Overpass answer (HTML error page,
+     * rate limit, runtime error / timeout remark), or null when it looks fine.
+     */
+    fun describeError(body: String): String? {
+        val t = body.trim()
+        if (t.startsWith("{")) {
+            val remark = runCatching { Json.parseToJsonElement(t).jsonObject["remark"]?.jsonPrimitive?.content }.getOrNull()
+            return if (remark != null && remark.contains("error", ignoreCase = true)) "Overpass : ${remark.take(160)}" else null
+        }
+        val plain = t.replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
+        val low = plain.lowercase()
+        return when {
+            "rate_limited" in low || "too many requests" in low || "rate limit" in low -> "Overpass : limite de débit atteinte, serveur saturé"
+            Regex("time-?out|timed out").containsMatchIn(low) -> "Overpass : délai dépassé côté serveur"
+            plain.isEmpty() -> "Overpass : réponse vide"
+            else -> "Overpass : ${plain.take(160)}"
+        }
+    }
 
     /** Largest searchable area (km²) – protects the public servers. */
     const val MAX_AREA_KM2 = 60.0
