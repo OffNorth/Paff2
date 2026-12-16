@@ -10,6 +10,7 @@ import com.trackforge.core.model.Circuit
 import com.trackforge.core.terrain.*
 import kotlin.math.*
 import kotlin.test.*
+import kotlinx.serialization.json.*
 
 class FeatureTests {
     private val loc = Geo.Local(TestNetworks.ORIGIN)
@@ -250,7 +251,7 @@ class BeamSceneryTests {
         assertEquals(12, obj.lines().count { it.startsWith("f ") })   // per square: 4 walls + 2 roof triangles
         val pl = String(files.entries.first { it.key.endsWith("scenery_placements.json") }.value)
         assertTrue(pl.contains("\"heightKnown\": false") && pl.contains("\"water\""))
-        assertTrue(String(files.entries.first { it.key.endsWith("asset_mapping.template.json") }.value).contains("COMPLÉTER"))
+        assertTrue(String(files.entries.first { it.key.endsWith("beamng_assets.json") }.value).contains("NON vérifiés"))
         assertFalse(BeamNgExporter.export(c).keys.any { it.endsWith("buildings.obj") })
     }
 }
@@ -397,5 +398,53 @@ class BeamDemoWriter {
         val files = BeamNgExporter.export(c, fakeSceneryIfMissing = true)
         java.io.File(dir).mkdirs()
         for ((k, v) in files) { val f = java.io.File(dir, k.substringAfter('/')); f.parentFile.mkdirs(); f.writeBytes(v) }
+    }
+}
+
+class BeamLevelSceneryTests {
+    @Test fun writesForestTsStaticAndColladaInBeamNgFormats() {
+        val loc = Geo.Local(TestNetworks.ORIGIN)
+        val pts = listOf(loc.toLatLon(0.0, 0.0), loc.toLatLon(500.0, 0.0), loc.toLatLon(500.0, 300.0), loc.toLatLon(0.0, 300.0))
+        val c = Circuit("lv", "Niveau", 1, 1, pts, true, "EDITOR")
+        val files = BeamNgExporter.export(c, fakeSceneryIfMissing = true)
+        fun file(suffix: String) = String(files.entries.first { it.key.endsWith(suffix) }.value)
+        // managedItemData.json: one JSON object keyed by internalName, ForestItemData with a stock shapeFile
+        val items = kotlinx.serialization.json.Json.parseToJsonElement(file("art/forest/managedItemData.json")).jsonObject
+        assertTrue(items.isNotEmpty())
+        for ((k, v) in items) {
+            val o = v.jsonObject
+            assertEquals("ForestItemData", o["class"]!!.jsonPrimitive.content); assertEquals(k, o["internalName"]!!.jsonPrimitive.content)
+            assertTrue(o["shapeFile"]!!.jsonPrimitive.content.startsWith("/levels/") && o["shapeFile"]!!.jsonPrimitive.content.endsWith(".dae"))
+        }
+        // .forest4.json: line-delimited, type matches an internalName, scalar scale, 9-number rotation
+        val forestFiles = files.filterKeys { it.contains("/forest/") && it.endsWith(".forest4.json") }
+        assertTrue(forestFiles.isNotEmpty())
+        var trees = 0
+        for ((_, b) in forestFiles) for (l in String(b).lines().filter { it.isNotBlank() }) {
+            val o = kotlinx.serialization.json.Json.parseToJsonElement(l).jsonObject
+            assertTrue(o["type"]!!.jsonPrimitive.content in items.keys)
+            assertEquals(3, o["pos"]!!.jsonArray.size); assertEquals(9, o["rotationMatrix"]!!.jsonArray.size); o["scale"]!!.jsonPrimitive.double
+            trees++
+        }
+        assertTrue(trees > 50)
+        // items.level.json files are line-delimited and the SimGroup chain exists
+        assertTrue(file("main/items.level.json").contains("\"MissionGroup\""))
+        val mg = file("main/MissionGroup/items.level.json")
+        assertTrue(mg.contains("trackforge_roads") && mg.contains("trackforge_scenery") && mg.contains("\"Forest\""))
+        val scen = file("main/MissionGroup/trackforge_scenery/items.level.json").lines().filter { it.isNotBlank() }
+        scen.forEach { kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject }
+        assertTrue(scen.any { it.contains("pole_light_double.dae") } && scen.any { it.contains("trackforge/buildings.dae") })
+        // COLLADA parses as XML and triangle counts match the index lists
+        val dae = file("art/shapes/trackforge/buildings.dae")
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(dae.byteInputStream())
+        val tris = doc.getElementsByTagName("triangles")
+        assertEquals(2, tris.length)
+        for (i in 0 until tris.length) {
+            val el = tris.item(i) as org.w3c.dom.Element
+            val count = el.getAttribute("count").toInt()
+            val idx = el.getElementsByTagName("p").item(0).textContent.trim().split(" ").size
+            assertEquals(count * 3 * 2, idx)
+        }
+        kotlinx.serialization.json.Json.parseToJsonElement(file("main.materials.json"))
     }
 }

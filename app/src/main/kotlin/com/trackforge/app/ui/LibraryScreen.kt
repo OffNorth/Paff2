@@ -69,7 +69,7 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
                     Checkbox(vm.beamFakeScenery, { vm.beamFakeScenery = it })
                     Text("BeamNG : décor fictif si OSM n'en a pas (stands, tribune, arbres, lampadaires, maisons — marqué FICTIF)", style = MaterialTheme.typography.bodySmall)
                 }
-                Text("BeamNG : export intermédiaire (route lissée tous les ~5 m sans sortir de la chaussée + ruban road_mesh.obj, DecalRoad, emprise terrain, heightmap 16 bits et volumes de bâtiments si demandés ; les assets BeamNG — arbres, bâtiments du jeu — ne sont pas utilisés : voir asset_mapping.template.json). Ce n'est pas une map jouable ; voir README_BEAMNG.txt dans l'archive.",
+                Text("BeamNG : export intermédiaire. Route lissée (DecalRoad + road_mesh.obj), relief 16 bits si demandé. Décor au format BeamNG : arbres = forêt avec des arbres de base du jeu, lampadaires = modèle de base du jeu (chemins repris du mod BeamNG.Earth, non vérifiés dans le jeu), bâtiments = modèle .dae généré (toits plats). Ce n'est pas une map jouable : pas de terrain .ter ; voir README_BEAMNG.txt.",
                     style = MaterialTheme.typography.labelSmall, color = Muted)
             }
         })

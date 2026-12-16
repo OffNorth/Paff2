@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.7.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.8.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -204,3 +204,15 @@ Limites : la largeur vient du réglage du circuit (pas de la largeur OSM), les l
 - **Décor fictif** (case cochée par défaut dans l'export) : si OSM n'a aucun décor ou n'a pas été interrogé, l'export ajoute des stands et une tribune près de la ligne de départ, des maisons, des arbres et des lampadaires, tous placés hors de la route. C'est marqué **FICTIF** partout : `source: "FICTIF"`, identifiants négatifs `fakeId`, types `fictif_*`, hauteurs `heightKnown: false`, avertissement dans le manifest et dans le README de l'archive. Ce décor ne représente pas le lieu réel.
 
 Limites : le lissage arrondit les angles d'une route de ville sans la rendre praticable à haute vitesse ; l'archive reste un export intermédiaire, pas une map jouable, et elle n'a pas été chargée dans BeamNG ici.
+
+## Nouveautés v0.8.0 — décor BeamNG avec les modèles du jeu
+
+L'export BeamNG écrit maintenant le décor (OSM ou fictif) dans les formats de niveau BeamNG documentés sur documentation.beamng.com :
+
+- **Arbres → Forest** avec des arbres de base du jeu (chênes, hêtres, trembles, douglas d'East Coast USA ; pins radiata de West Coast USA). `levels/<id>/art/forest/managedItemData.json` (ForestItemData) + `levels/<id>/forest/<type>.forest4.json` (une ligne par arbre, rotation aléatoire, échelle ajustée à la hauteur voulue).
+- **Lampadaires → TSStatic** d'un modèle de base du jeu (`/art/shapes/objects/pole_light_double.dae`).
+- **Bâtiments → modèle COLLADA généré** (`art/shapes/trackforge/buildings.dae` + `main.materials.json`, toits plats, collision sur le maillage visible), placé par un TSStatic. Aucun bâtiment générique de base n'a pu être identifié de façon fiable, donc pas de faux nom.
+- Hiérarchie de SimGroup complète : `main/items.level.json` → `MissionGroup` → `trackforge_roads`, `trackforge_scenery`, `theForest`.
+- `data/beamng_assets.json` liste les modèles utilisés et leur provenance.
+
+**Important :** TrackForge n'a pas accès aux fichiers du jeu. Les chemins des arbres et du lampadaire sont repris du mod open source BeamNG.Earth et **n'ont pas été vérifiés dans BeamNG ici**. Si un modèle manque dans ta version, modifie `shapeFile` dans `managedItemData.json` (arbres) ou `shapeName` dans `trackforge_scenery/items.level.json` (lampadaires). Le `.dae` des bâtiments a été validé avec un lecteur COLLADA (pycollada), pas dans le jeu. L'archive reste un export intermédiaire (pas de terrain `.ter`).

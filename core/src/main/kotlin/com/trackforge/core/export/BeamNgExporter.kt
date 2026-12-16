@@ -123,10 +123,27 @@ object BeamNgExporter {
             fake != null -> "FICTIF (généré par TrackForge, ne représente pas le lieu réel)"
             else -> "aucun"
         }
-        if (osmHas) addScenery(files, root, features!!, loc, terrain, hm?.minH, fake = false)
-        else if (fake != null) addScenery(files, root, fake.features, loc, terrain, hm?.minH, fake = true)
+        val sceneryFeatures = if (osmHas) features!! else fake?.features
+        if (sceneryFeatures != null) addScenery(files, root, sceneryFeatures, loc, terrain, hm?.minH, fake = !osmHas)
+        val groundFn: (Double, Double) -> Double = { x, y -> val ll = loc.toLatLon(x, y); terrain?.sample(ll.lat, ll.lon)?.let { it - (hm?.minH ?: 0.0) } ?: 0.0 }
+        val lvl = sceneryFeatures?.let { BeamNgLevelScenery.write(files, root, id, it, loc, groundFn, c.id.hashCode().toLong(), fake = !osmHas) }
+        fun simGroup(name: String, parent: String?) = buildJsonObject { put("class", "SimGroup"); put("name", name); if (parent != null) put("__parent", parent) }
+        addFile("levels/$id/main/items.level.json", compactJson.encodeToString(JsonObject.serializer(), simGroup("MissionGroup", null)) + "\n")
+        addFile("levels/$id/main/MissionGroup/items.level.json", buildString {
+            append(compactJson.encodeToString(JsonObject.serializer(), simGroup("trackforge_roads", "MissionGroup"))).append("\n")
+            if (lvl != null && lvl.sceneryItems.isNotEmpty()) append(compactJson.encodeToString(JsonObject.serializer(), simGroup("trackforge_scenery", "MissionGroup"))).append("\n")
+            lvl?.forestObject?.let { append(compactJson.encodeToString(JsonObject.serializer(), it)).append("\n") }
+        })
+        if (lvl != null && lvl.sceneryItems.isNotEmpty()) addFile("levels/$id/main/MissionGroup/trackforge_scenery/items.level.json", lvl.sceneryItems)
+        if (lvl != null) addFile("data/beamng_assets.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("warning", BeamNgAssets.SOURCE + " Si un modèle manque dans ta version du jeu : modifier shapeFile dans levels/$id/art/forest/managedItemData.json (arbres) ou shapeName dans main/MissionGroup/trackforge_scenery/items.level.json (lampadaires).")
+            put("trees", buildJsonArray { BeamNgAssets.TREES.filter { it.name in lvl.typesUsed }.forEach { t -> add(buildJsonObject { put("forestItem", t.name); put("shapeFile", t.path); put("refHeightM", t.heightM) }) } })
+            put("streetLamp", BeamNgAssets.LAMP.path)
+            put("buildings", "Pas de bâtiment générique de base identifié de façon fiable : modèle COLLADA généré par TrackForge (art/shapes/trackforge/buildings.dae, toits plats, matériaux tf_wall / tf_roof)")
+            put("counts", buildJsonObject { put("trees", lvl.treeCount); put("streetLamps", lvl.lampCount); put("buildings", lvl.buildingCount) })
+        }))
         val missing = buildJsonArray {
-            if (osmHas || fake != null) add("décor : remplacer les volumes data/buildings.obj par les assets du jeu (noms à renseigner dans data/asset_mapping.template.json) ; arbres et lampadaires : positions seulement (scenery_placements.json), à instancier avec les assets du jeu")
+            if (osmHas || fake != null) add("décor : arbres (Forest) et lampadaires (TSStatic) utilisent des modèles de base BeamNG dont les chemins n'ont pas été vérifiés dans le jeu (voir data/beamng_assets.json) ; bâtiments = modèle .dae généré, toits plats")
             if (hm == null) add("terrain (.ter) / heightmap") else add("terrain (.ter) : importer data/heightmap_16bit.png dans le World Editor (non fait ici)"); add("materials & textures"); add("spawn point / playable level validation")
             if (ele == null) add("elevation of the track")
         }
@@ -164,9 +181,11 @@ object BeamNgExporter {
               data/terrain_request.json     emprise à télécharger dans un MNT pour fabriquer le heightmap
               data/buildings.obj            (si présent) bâtiments extrudés + scenery_placements.json (positions, hauteurs, bois, eau)
                                             Décor : $sceneryLabel
-              data/asset_mapping.template.json  à compléter avec les noms d'assets de votre BeamNG (non devinés)
               data/heightmap_16bit.png      (si présent) heightmap 16 bits réel + data/heightmap.json (échelle, emprise)
               levels/$id/                   squelette de niveau : info.json + DecalRoad (items.level.json)
+                                            + décor : forêt (art/forest/managedItemData.json, forest/*.forest4.json) avec des arbres
+                                              de base du jeu, lampadaires TSStatic, bâtiments en .dae (art/shapes/trackforge/)
+              data/beamng_assets.json       modèles BeamNG utilisés et leur provenance (chemins NON vérifiés dans le jeu)
               manifest.json                 état de l'export et éléments manquants
 
             Non généré : terrain (.ter), matériaux, point d'apparition, validation en jeu.
@@ -186,7 +205,7 @@ object BeamNgExporter {
     /**
      * Scenery from OSM: extruded building volumes (OBJ, local metres), exact placements (centroid, footprint, height) and woods/water polygons.
      * BeamNG's own assets (building shapes, trees, road materials) are NOT referenced: their names can't be verified outside the game,
-     * so [asset_mapping.template.json] is left for the user to fill from their installation.
+     * The game-ready version (stock trees/lamps, buildings as COLLADA) is written by [BeamNgLevelScenery].
      */
     private fun addScenery(
         files: MutableMap<String, ByteArray>, root: String, f: com.trackforge.core.osm.OsmFeatures, loc: Geo.Local,
@@ -238,10 +257,6 @@ object BeamNgExporter {
             }
             put("trees", pointList(f.trees)); put("streetLamps", pointList(f.lamps))
             put("buildings", placements); put("woods", polys(com.trackforge.core.osm.AreaKind.WOOD)); put("water", polys(com.trackforge.core.osm.AreaKind.WATER))
-        }).toByteArray(Charsets.UTF_8)
-        files["$root/data/asset_mapping.template.json"] = prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("README", "À COMPLÉTER avec les noms réels des assets de TON installation BeamNG (TrackForge n'y a pas accès et ne les devine pas). Servira à remplacer les volumes OBJ par les bâtiments/arbres du jeu.")
-            put("building_shape", JsonNull); put("tree_forest_item", JsonNull); put("street_lamp_shape", JsonNull); put("road_material", "road_asphalt_2lane (nom non vérifié)")
         }).toByteArray(Charsets.UTF_8)
     }
 
