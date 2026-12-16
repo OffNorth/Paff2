@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le HTTP clair est autorisé uniquement pour pouvoir joindre un serveur Overpass sur le réseau local
+     (http://192.168.x.x:8080). Les services par défaut de l'app sont tous en HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

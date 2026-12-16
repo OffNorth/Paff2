@@ -20,6 +20,12 @@ import java.util.Locale
 class NetworkException(message: String, val retryable: Boolean = true) : Exception(message)
 
 object Http {
+    /** Hôte local (LAN) : s'il est éteint ou hors de portée, on doit basculer très vite sur les miroirs publics. */
+    fun isLocalHost(url: String): Boolean {
+        val h = runCatching { URL(url).host }.getOrNull() ?: return false
+        return h == "localhost" || h.endsWith(".local") || Regex("""^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)""").containsMatchIn(h)
+    }
+
     /** Binary GET (map tiles). */
     fun bytes(url: String, timeoutMs: Int = 30_000): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -37,11 +43,11 @@ object Http {
 
     const val UA = "TrackForge/0.1 (Android circuit builder; OpenStreetMap data consumer)"
 
-    fun request(url: String, method: String = "GET", body: String? = null, timeoutMs: Int = 60_000, contentType: String? = null): String {
+    fun request(url: String, method: String = "GET", body: String? = null, timeoutMs: Int = 60_000, contentType: String? = null, connectTimeoutMs: Int = 15_000): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
-            c.connectTimeout = 15_000; c.readTimeout = timeoutMs
+            c.connectTimeout = connectTimeoutMs; c.readTimeout = timeoutMs
             c.setRequestProperty("User-Agent", UA)
             c.setRequestProperty("Accept", "application/json")
             if (body != null) {
@@ -134,7 +140,7 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
             if (round > 0) delay(3000)
             for (endpoint in ordered) {
                 try {
-                    val text = Http.request(endpoint, "POST", "data=" + URLEncoder.encode(query, "UTF-8"), timeoutMs = 60_000)
+                    val text = Http.request(endpoint, "POST", "data=" + URLEncoder.encode(query, "UTF-8"), timeoutMs = 60_000, connectTimeoutMs = if (Http.isLocalHost(endpoint)) 3_000 else 15_000)
                     Overpass.describeError(text)?.let { throw NetworkException(it) }
                     f.writeText(text)
                     return RoadsResult(Overpass.parse(text, classes), false, false)

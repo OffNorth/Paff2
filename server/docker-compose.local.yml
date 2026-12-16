@@ -1,0 +1,30 @@
+# Overpass sur ton réseau local (sans domaine, sans HTTPS) : PC/Mac/Linux/Raspberry Pi avec Docker.
+# Usage : cp .env.example .env (seules OSM_EXTRACT_URL / OSM_DIFF_URL comptent ici)
+#         docker compose -f docker-compose.local.yml up -d
+# L'app joint ensuite http://<IP-de-la-machine>:8080/api/interpreter (même Wi-Fi).
+services:
+  overpass:
+    image: wiktorn/overpass-api:latest
+    restart: unless-stopped
+    environment:
+      OVERPASS_MODE: init
+      OVERPASS_META: "no"
+      OVERPASS_PLANET_URL: ${OSM_EXTRACT_URL}
+      OVERPASS_DIFF_URL: ${OSM_DIFF_URL}
+      OVERPASS_UPDATE_SLEEP: "3600"
+      OVERPASS_RULES_LOAD: "10"
+      OVERPASS_COMPRESSION: gz
+      OVERPASS_ALLOW_DUPLICATE_QUERIES: "yes"
+    volumes:
+      - overpass_db:/db
+    ports:
+      - "8080:80"      # accessible depuis ton réseau local ; ne PAS rediriger ce port sur ta box/Internet
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 20 'http://localhost/api/interpreter?data=%5Bout%3Ajson%5D%5Btimeout%3A10%5D%3Bnode(1)%3Bout%20ids%3B' >/dev/null || exit 1"]
+      interval: 60s
+      timeout: 30s
+      retries: 5
+      start_period: 3600s
+
+volumes:
+  overpass_db:
