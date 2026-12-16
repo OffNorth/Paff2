@@ -22,7 +22,7 @@ import java.util.zip.ZipOutputStream
  * in-game by this project. See README_BEAMNG.txt in the archive.
  */
 object BeamNgExporter {
-    fun slug(name: String) = name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "circuit" }
+    fun slug(name: String) = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "circuit" }
 
     fun export(c: Circuit): Map<String, ByteArray> {
         val pts = c.pathForExport()

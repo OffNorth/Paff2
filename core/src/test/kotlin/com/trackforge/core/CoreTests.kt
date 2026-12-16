@@ -333,3 +333,31 @@ class ExportImportStoreTests {
         assertTrue(left[5].lat > pts[5].lat)   // left of eastward travel = north
     }
 }
+
+class SimplifyTests {
+    @Test fun keepsShapeWithinTolerance() {
+        val pts = stadium(60.0)
+        val idx = Geo.simplifyIndices(pts, 1.5)
+        assertTrue(idx.size < pts.size && idx.size > 10)
+        assertEquals(0, idx.first()); assertEquals(pts.size - 1, idx.last())
+        val kept = idx.map { pts[it] }
+        for (p in pts) {
+            val d = (1 until kept.size).minOf { Geo.pointToSegment(p, kept[it - 1], kept[it]).distance }
+            assertTrue(d <= 1.6, "deviation $d")
+        }
+    }
+}
+
+/** Regenerates /demo: `TF_WRITE_DEMOS=/abs/path/demo gradle :core:test --tests '*DemoFiles*'`. */
+class DemoFiles {
+    @Test fun writeIfRequested() {
+        val dir = System.getenv("TF_WRITE_DEMOS")?.let(::File) ?: return
+        dir.mkdirs()
+        for (c in Demo.all()) {
+            val base = BeamNgExporter.slug(c.name)
+            File(dir, "$base.gpx").writeText(GpxExporter.export(c))
+            File(dir, "$base.geojson").writeText(GeoJsonExporter.export(c))
+            File(dir, "$base.kml").writeText(KmlExporter.export(c))
+        }
+    }
+}

@@ -1,0 +1,106 @@
+package com.trackforge.app.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.trackforge.app.AppViewModel
+import com.trackforge.core.model.CircuitSource
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailScreen(vm: AppViewModel) {
+    val c = vm.detail ?: return
+    val s = vm.detailStats
+    var showExport by remember { mutableStateOf(false) }
+    var showConfig by remember { mutableStateOf(false) }
+    var autoRotate by remember { mutableStateOf(false) }
+    val demo = c.id.startsWith("demo-")
+
+    LaunchedEffect(vm.view3d, autoRotate) {
+        while (vm.view3d && autoRotate) { vm.map.rotateBy(0.8); delay(33) }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        FilledIconButton({ vm.openDetail(null) }, Modifier.padding(12.dp).align(Alignment.TopStart),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Panel.copy(alpha = 0.95f), contentColor = MaterialTheme.colorScheme.onSurface)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour")
+        }
+        Column(Modifier.align(Alignment.TopEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MapFab(Icons.Default.ViewInAr, "Vue 3D", vm.view3d) {
+                vm.view3d = !vm.view3d
+                if (vm.view3d) { vm.map.tilt(65.0, 20.0); if (vm.prefs.demUrl.isNotBlank()) vm.map.applyTerrain(true) }
+                else { vm.map.tilt(0.0, 0.0); autoRotate = false; vm.map.applyTerrain(false) }
+            }
+            if (vm.view3d) MapFab(Icons.Default.Autorenew, "Rotation", autoRotate) { autoRotate = !autoRotate }
+        }
+
+        SheetPanel(Modifier.align(Alignment.BottomCenter).heightIn(max = 600.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(c.name, style = MaterialTheme.typography.titleLarge)
+                Text(CircuitSource.entries.firstOrNull { it.name == c.source }?.label ?: c.source, style = MaterialTheme.typography.labelMedium, color = Cyan)
+                if (c.notes.isNotBlank()) Text(c.notes, style = MaterialTheme.typography.bodySmall, color = Muted)
+                if (c.manuallyEdited) Text("Tracé modifié manuellement : peut s'écarter des routes OSM.", style = MaterialTheme.typography.labelSmall, color = Orange)
+                Spacer(Modifier.height(8.dp))
+
+                if (s == null) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                else {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Stat("Longueur", km(s.lengthM), accent = Orange)
+                        Stat("Virages", "${s.cornerCount}")
+                        Stat("Épingles", "${s.hairpinCount}")
+                        Stat("Virages rapides", "${s.fastCornerCount}")
+                        Stat("Lignes droites", "${s.straightCount}")
+                        Stat("Plus longue droite", meters(s.longestStraightM))
+                        Stat("Difficulté", "${s.difficultyLabel} (${s.difficulty})", accent = Cyan)
+                        Stat("Variété", "${(s.curvatureVariety * 100).roundToInt()} %")
+                        s.elevation?.let {
+                            Stat("Dénivelé +", "${it.gainM.roundToInt()} m"); Stat("Dénivelé −", "${it.lossM.roundToInt()} m")
+                            Stat("Altitude min", "${it.minM.roundToInt()} m"); Stat("Altitude max", "${it.maxM.roundToInt()} m")
+                            Stat("Pente max", "%.1f %%".format(it.maxGradientPct))
+                        }
+                        if (s.corners.isNotEmpty()) {
+                            Stat("Rayon min", "${s.corners.minOf { it.minRadius }.roundToInt()} m")
+                            Stat("Rayon moyen (min/virage)", "${s.meanMinRadius.roundToInt()} m")
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Profil d'altitude", style = MaterialTheme.typography.titleSmall)
+                    val e = s.elevation
+                    if (e != null) ElevationChart(e)
+                    else {
+                        Text("Altitude indisponible pour ce circuit : rien n'est inventé.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                        OutlinedButton({ vm.fetchDetailElevation() }) { Icon(Icons.Default.Terrain, null); Spacer(Modifier.width(6.dp)); Text("Récupérer les altitudes (réseau)") }
+                    }
+                    if (vm.view3d) Text(if (vm.prefs.demUrl.isBlank()) "Vue 3D inclinée avec rotation. Pour le relief réel, renseignez une source de tuiles d'altitude dans Réglages." else "Relief 3D actif (source d'altitude configurée).",
+                        style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Virages (${s.cornerCount})", style = MaterialTheme.typography.titleSmall)
+                    if (s.corners.isEmpty()) Text("Aucun virage significatif détecté.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    s.corners.forEach { CornerRow(it) }
+                    Spacer(Modifier.height(8.dp))
+                    s.warnings.forEach { Text("• $it", style = MaterialTheme.typography.labelSmall, color = Muted) }
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ vm.loadIntoEditor(c) }) { Icon(Icons.Default.Edit, null); Spacer(Modifier.width(4.dp)); Text("Modifier") }
+                    FilledTonalButton({ showExport = true }) { Icon(Icons.Default.IosShare, null); Spacer(Modifier.width(4.dp)); Text("Exporter") }
+                    FilledTonalButton({ showConfig = true }) { Icon(Icons.Default.Tune, null); Spacer(Modifier.width(4.dp)); Text("Piste") }
+                    if (demo) OutlinedButton({ vm.saveDemoCopy(c) }) { Text("Copier") }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+    if (showExport) ExportDialog(vm, c) { showExport = false }
+    if (showConfig) ConfigDialog(c.config, { vm.updateDetailConfig(it) }, { showConfig = false })
+}

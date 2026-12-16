@@ -1,0 +1,7 @@
+-keep class org.maplibre.** { *; }
+-dontwarn org.maplibre.**
+-keepattributes *Annotation*, InnerClasses
+-keepclassmembers class com.trackforge.core.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-dontwarn javax.xml.**
+-dontwarn org.w3c.dom.**

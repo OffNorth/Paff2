@@ -1,0 +1,171 @@
+package com.trackforge.app.data
+
+import com.trackforge.core.geo.BBox
+import com.trackforge.core.geo.Geo
+import com.trackforge.core.geo.LatLon
+import com.trackforge.core.osm.Overpass
+import com.trackforge.core.osm.RoadClass
+import com.trackforge.core.osm.RoadWay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.Locale
+
+class NetworkException(message: String, val retryable: Boolean = true) : Exception(message)
+
+object Http {
+    const val UA = "TrackForge/0.1 (Android circuit builder; OpenStreetMap data consumer)"
+
+    fun request(url: String, method: String = "GET", body: String? = null, timeoutMs: Int = 60_000, contentType: String? = null): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = method
+            c.connectTimeout = 15_000; c.readTimeout = timeoutMs
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", contentType ?: "application/x-www-form-urlencoded; charset=utf-8")
+                c.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val code = c.responseCode
+            if (code in 200..299) return c.inputStream.bufferedReader().use { it.readText() }
+            val err = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }?.take(200) }.getOrNull()
+            throw NetworkException(
+                when (code) {
+                    429 -> "Serveur surchargé (429) : réessayez dans un instant ou changez de serveur dans Paramètres."
+                    504, 503 -> "Serveur indisponible ($code)."
+                    400 -> "Requête refusée (400) : zone trop complexe ? $err"
+                    else -> "Erreur HTTP $code. $err"
+                }, retryable = code != 400
+            )
+        } catch (e: NetworkException) { throw e }
+        catch (e: java.net.UnknownHostException) { throw NetworkException("Pas de connexion réseau.") }
+        catch (e: java.net.SocketTimeoutException) { throw NetworkException("Délai dépassé.") }
+        catch (e: java.io.IOException) { throw NetworkException("Erreur réseau : ${e.message}") }
+        finally { c.disconnect() }
+    }
+}
+
+private fun sha1(s: String) = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+data class RoadsResult(val ways: List<RoadWay>, val fromCache: Boolean, val stale: Boolean)
+
+/** Overpass client: area limit, on-disk cache (offline reuse), mirrors fallback, throttling-friendly retries. */
+class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
+    init { cacheDir.mkdirs() }
+
+    fun areaOk(b: BBox) = b.areaKm2 <= Overpass.MAX_AREA_KM2
+
+    /** Cache key uses a coarse snapped bbox so small pans reuse downloads. */
+    private fun key(b: BBox, classes: Set<RoadClass>): String {
+        fun s(d: Double) = String.format(Locale.US, "%.3f", d)
+        return sha1("${s(b.south)}|${s(b.west)}|${s(b.north)}|${s(b.east)}|${classes.map { it.name }.sorted()}")
+    }
+
+    suspend fun roads(bbox: BBox, classes: Set<RoadClass>, forceRefresh: Boolean = false): RoadsResult = withContext(Dispatchers.IO) {
+        require(areaOk(bbox)) { "Zone trop grande (${"%.1f".format(bbox.areaKm2)} km², max ${Overpass.MAX_AREA_KM2.toInt()} km²). Zoomez." }
+        val f = File(cacheDir, key(bbox, classes) + ".json")
+        val ttl = prefs.cacheDays * 86_400_000L
+        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < ttl
+        if (fresh && !forceRefresh) return@withContext RoadsResult(Overpass.parse(f.readText(), classes), true, false)
+
+        val query = Overpass.buildQuery(bbox, classes)
+        var lastError: NetworkException? = null
+        for ((attempt, endpoint) in (prefs.overpassEndpoints + prefs.overpassEndpoints).withIndex()) {
+            if (attempt >= 4) break
+            try {
+                val body = "data=" + URLEncoder.encode(query, "UTF-8")
+                val text = Http.request(endpoint, "POST", body, timeoutMs = 90_000)
+                if (!text.trimStart().startsWith("{")) throw NetworkException("Réponse Overpass invalide (quota ?).")
+                f.writeText(text)
+                return@withContext RoadsResult(Overpass.parse(text, classes), false, false)
+            } catch (e: NetworkException) {
+                lastError = e
+                if (!e.retryable) break
+                delay(1500L * (attempt + 1))
+            }
+        }
+        if (f.exists()) return@withContext RoadsResult(Overpass.parse(f.readText(), classes), true, true)   // stale cache beats nothing
+        throw lastError ?: NetworkException("Échec du téléchargement des routes.")
+    }
+
+    fun cacheSizeBytes() = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L
+    fun clear() { cacheDir.listFiles()?.forEach { it.delete() } }
+}
+
+data class Place(val name: String, val pos: LatLon, val bbox: BBox?)
+
+class Geocoder(private val prefs: Prefs) {
+    private var last = 0L
+
+    /** Accepts "lat, lon" coordinates (no network) or a place name (Nominatim, ≤1 req/s). */
+    suspend fun search(q: String): List<Place> = withContext(Dispatchers.IO) {
+        parseCoordinates(q)?.let { return@withContext listOf(Place("Coordonnées %.5f, %.5f".format(it.lat, it.lon), it, null)) }
+        val wait = 1100 - (System.currentTimeMillis() - last)
+        if (wait > 0) delay(wait)
+        last = System.currentTimeMillis()
+        val url = prefs.nominatimUrl + "?format=jsonv2&limit=6&q=" + URLEncoder.encode(q, "UTF-8")
+        val arr = Json.parseToJsonElement(Http.request(url)).jsonArray
+        arr.mapNotNull { e ->
+            val o = e.jsonObject
+            val lat = o["lat"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+            val lon = o["lon"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+            val bb = o["boundingbox"]?.jsonArray?.mapNotNull { it.jsonPrimitive.doubleOrNull }
+            Place(o["display_name"]?.jsonPrimitive?.content ?: q, LatLon(lat, lon),
+                bb?.takeIf { it.size == 4 }?.let { BBox(it[0], it[2], it[1], it[3]) })
+        }
+    }
+
+    companion object {
+        fun parseCoordinates(q: String): LatLon? {
+            val m = Regex("""^\s*(-?\d{1,2}(?:[.,]\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:[.,]\d+)?)\s*$""").find(q) ?: return null
+            val a = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+            val b = m.groupValues[2].replace(',', '.').toDoubleOrNull() ?: return null
+            return if (a in -90.0..90.0 && b in -180.0..180.0) LatLon(a, b) else null
+        }
+    }
+}
+
+/** Altitudes from an Open-Meteo-compatible endpoint (Copernicus DEM, ~90 m). Returns null on failure: never invented. */
+class ElevationService(private val prefs: Prefs) {
+    suspend fun forPoints(points: List<LatLon>, spacingM: Double = 40.0): List<Double?>? = withContext(Dispatchers.IO) {
+        if (points.size < 2) return@withContext null
+        val cum = Geo.cumulative(points)
+        val sampleIdx = ArrayList<Int>().apply {
+            add(0); var next = spacingM
+            for (i in 1 until points.size) if (cum[i] >= next) { add(i); next = cum[i] + spacingM }
+            if (last() != points.size - 1) add(points.size - 1)
+        }
+        if (sampleIdx.size > 1500) return@withContext null   // refuse huge requests
+        val values = HashMap<Int, Double>()
+        try {
+            for (chunk in sampleIdx.chunked(100)) {
+                val lat = chunk.joinToString(",") { "%.5f".format(Locale.US, points[it].lat) }
+                val lon = chunk.joinToString(",") { "%.5f".format(Locale.US, points[it].lon) }
+                val text = Http.request("${prefs.elevationUrl}?latitude=$lat&longitude=$lon", timeoutMs = 30_000)
+                val arr = Json.parseToJsonElement(text).jsonObject["elevation"]?.jsonArray ?: return@withContext null
+                if (arr.size != chunk.size) return@withContext null
+                chunk.forEachIndexed { k, idx -> arr[k].jsonPrimitive.doubleOrNull?.let { values[idx] = it } }
+                delay(250)
+            }
+        } catch (e: Exception) { return@withContext null }
+        if (values.size < sampleIdx.size) return@withContext null
+        // linear interpolation between sampled points (distance based)
+        val out = ArrayList<Double?>(points.size)
+        var s = 0
+        for (i in points.indices) {
+            while (s < sampleIdx.size - 2 && sampleIdx[s + 1] < i) s++
+            val a = sampleIdx[s]; val b = sampleIdx[s + 1]
+            val t = if (cum[b] - cum[a] < 1e-6) 0.0 else ((cum[i] - cum[a]) / (cum[b] - cum[a])).coerceIn(0.0, 1.0)
+            out.add(values[a]!! + t * (values[b]!! - values[a]!!))
+        }
+        out
+    }
+}

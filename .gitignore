@@ -6,3 +6,4 @@ local.properties
 .DS_Store
 __pycache__/
 .venv/
+.pytest_cache/

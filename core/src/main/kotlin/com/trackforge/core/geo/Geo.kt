@@ -129,6 +129,26 @@ object Geo {
         return bearing(pts[lo], pts[hi])
     }
 
+    /**
+     * Douglas-Peucker simplification returning the indices of the kept vertices (first and last always kept).
+     * Used to turn dense OSM geometry into a manageable set of editable control points.
+     */
+    fun simplifyIndices(pts: List<LatLon>, toleranceM: Double): List<Int> {
+        if (pts.size <= 2) return pts.indices.toList()
+        val keep = BooleanArray(pts.size); keep[0] = true; keep[pts.size - 1] = true
+        val stack = ArrayDeque<IntArray>(); stack.addLast(intArrayOf(0, pts.size - 1))
+        while (stack.isNotEmpty()) {
+            val (a, b) = stack.removeLast()
+            var maxD = 0.0; var idx = -1
+            for (i in a + 1 until b) {
+                val d = pointToSegment(pts[i], pts[a], pts[b]).distance
+                if (d > maxD) { maxD = d; idx = i }
+            }
+            if (idx >= 0 && maxD > toleranceM) { keep[idx] = true; stack.addLast(intArrayOf(a, idx)); stack.addLast(intArrayOf(idx, b)) }
+        }
+        return pts.indices.filter { keep[it] }
+    }
+
     /** Distance along a polyline of the closest point to [p] and the lateral distance. */
     fun project(pts: List<LatLon>, cum: DoubleArray, p: LatLon): Pair<Double, Double> {
         var best = Double.MAX_VALUE; var bestD = 0.0

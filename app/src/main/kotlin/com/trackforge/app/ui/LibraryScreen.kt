@@ -1,0 +1,160 @@
+package com.trackforge.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.trackforge.app.AppViewModel
+import com.trackforge.app.ExportFormat
+import com.trackforge.core.analysis.TrackStats
+import com.trackforge.core.model.Circuit
+import com.trackforge.core.model.CircuitSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+fun shareFile(ctx: Context, f: File, mime: String) {
+    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    val i = Intent(Intent.ACTION_SEND).apply {
+        type = mime; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, f.nameWithoutExtension)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    ctx.startActivity(Intent.createChooser(i, "Partager ${f.name}"))
+}
+
+@Composable
+fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var pendingSave by remember { mutableStateOf<ExportFormat?>(null) }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
+        val fmt = pendingSave
+        if (uri != null && fmt != null) runCatching {
+            val f = vm.exportToFile(c, fmt)
+            ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+            vm.toast("Exporté : ${f.name}")
+        }.onFailure { vm.toast("Export impossible : ${it.message}") }
+        pendingSave = null
+    }
+    AlertDialog(onDismissRequest = onClose, confirmButton = { TextButton(onClose) { Text("Fermer") } },
+        title = { Text("Exporter « ${c.name} »") },
+        text = {
+            Column {
+                ExportFormat.entries.forEach { fmt ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(fmt.label, Modifier.weight(1f))
+                        IconButton({ runCatching { shareFile(ctx, vm.exportToFile(c, fmt), fmt.mime) }.onFailure { vm.toast("Export impossible : ${it.message}") } }) { Icon(Icons.Default.Share, "Partager") }
+                        IconButton({ pendingSave = fmt; saver.launch(vm.exportToFile(c, fmt).name) }) { Icon(Icons.Default.SaveAlt, "Enregistrer") }
+                    }
+                }
+                Text("BeamNG : export intermédiaire (axe, DecalRoad, emprise terrain). Ce n'est pas une map jouable ; voir README_BEAMNG.txt dans l'archive.",
+                    style = MaterialTheme.typography.labelSmall, color = Muted)
+            }
+        })
+}
+
+@Composable
+private fun CircuitRow(vm: AppViewModel, c: Circuit, onMenu: () -> Unit) {
+    val stats by produceState<TrackStats?>(null, c.id, c.updatedAt) { value = withContext(Dispatchers.Default) { c.stats() } }
+    Card(Modifier.fillMaxWidth().clickable { vm.openDetail(c) }, colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(CircuitSource.entries.firstOrNull { it.name == c.source }?.label ?: c.source, style = MaterialTheme.typography.labelSmall, color = Cyan)
+                Text("${km(c.lengthM)} · " + (if (c.closed) "fermé" else "ouvert") + (stats?.let { " · ${it.cornerCount} virages · ${it.difficultyLabel}" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+            IconButton(onMenu) { Icon(Icons.Default.MoreVert, "Actions") }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
+    var menuFor by remember { mutableStateOf<Circuit?>(null) }
+    var renameFor by remember { mutableStateOf<Circuit?>(null) }
+    var exportFor by remember { mutableStateOf<Circuit?>(null) }
+    var mergeFor by remember { mutableStateOf<Circuit?>(null) }
+    var deleteFor by remember { mutableStateOf<Circuit?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val text = ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Import"
+            vm.importText(text, name)
+        }.onFailure { vm.toast("Lecture impossible : ${it.message}") }
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Mes circuits", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            FilledTonalButton({ importer.launch(arrayOf("*/*")) }) { Icon(Icons.Default.FileOpen, null); Spacer(Modifier.width(6.dp)); Text("Importer GPX / GeoJSON") }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (vm.circuits.isEmpty()) item {
+                Text("Aucun circuit pour l'instant. Créez-en un avec l'éditeur ou le générateur, importez un fichier, ou copiez un exemple ci-dessous.", color = Muted)
+            }
+            items(vm.circuits, key = { it.id }) { c -> CircuitRow(vm, c) { menuFor = c } }
+            item { Spacer(Modifier.height(10.dp)); Text("Exemples (géométrie synthétique, pas des routes OSM)", style = MaterialTheme.typography.titleSmall, color = Muted) }
+            items(vm.demoCircuits(), key = { it.id }) { c -> CircuitRow(vm, c) { menuFor = c } }
+        }
+    }
+
+    menuFor?.let { c ->
+        val demo = c.id.startsWith("demo-")
+        AlertDialog(onDismissRequest = { menuFor = null }, confirmButton = {}, title = { Text(c.name, maxLines = 2) }, text = {
+            Column {
+                @Composable fun Item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+                    Row(Modifier.fillMaxWidth().clickable { menuFor = null; onClick() }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, tint = Orange); Spacer(Modifier.width(14.dp)); Text(label)
+                    }
+                }
+                Item(Icons.Default.Visibility, "Voir / analyser") { vm.openDetail(c) }
+                Item(Icons.Default.Edit, "Modifier dans l'éditeur") { vm.loadIntoEditor(c) }
+                Item(Icons.Default.IosShare, "Exporter / partager") { exportFor = c }
+                if (demo) Item(Icons.Default.ContentCopy, "Copier dans Mes circuits") { vm.saveDemoCopy(c) }
+                else {
+                    Item(Icons.Default.DriveFileRenameOutline, "Renommer") { renameFor = c }
+                    Item(Icons.Default.ContentCopy, "Dupliquer") { vm.duplicate(c.id) }
+                    if (!c.closed) Item(Icons.Default.CallMerge, "Fusionner avec un autre tracé") { mergeFor = c }
+                    Item(Icons.Default.Delete, "Supprimer") { deleteFor = c }
+                }
+            }
+        })
+    }
+    renameFor?.let { c ->
+        var name by remember(c.id) { mutableStateOf(c.name) }
+        AlertDialog(onDismissRequest = { renameFor = null }, title = { Text("Renommer") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = { TextButton({ vm.rename(c.id, name); renameFor = null }) { Text("OK") } },
+            dismissButton = { TextButton({ renameFor = null }) { Text("Annuler") } })
+    }
+    exportFor?.let { ExportDialog(vm, it) { exportFor = null } }
+    deleteFor?.let { c ->
+        AlertDialog(onDismissRequest = { deleteFor = null }, title = { Text("Supprimer « ${c.name} » ?") },
+            text = { Text("Cette action est définitive.") },
+            confirmButton = { TextButton({ vm.delete(c.id); deleteFor = null }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ deleteFor = null }) { Text("Annuler") } })
+    }
+    mergeFor?.let { a ->
+        val others = vm.circuits.filter { it.id != a.id && !it.closed }
+        AlertDialog(onDismissRequest = { mergeFor = null }, confirmButton = {}, title = { Text("Fusionner « ${a.name} » avec…") }, text = {
+            Column {
+                if (others.isEmpty()) Text("Aucun autre tracé ouvert. La fusion exige que les extrémités se rejoignent (≤ 5 m).")
+                others.forEach { b -> TextButton({ vm.merge(a, b); mergeFor = null }) { Text(b.name) } }
+            }
+        })
+    }
+}
