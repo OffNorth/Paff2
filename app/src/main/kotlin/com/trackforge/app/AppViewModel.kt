@@ -45,7 +45,9 @@ enum class ExportFormat(val label: String, val ext: String, val mime: String) {
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = Prefs(app)
     val store = CircuitStore(File(app.filesDir, "circuits"))
-    private val overpass = OverpassRepo(File(app.cacheDir, "overpass"), prefs)
+    // filesDir (not cacheDir): the system may purge caches, and these downloads are what makes offline use possible
+    private val overpass = OverpassRepo(File(app.filesDir, "overpass"), prefs)
+    val dem = DemRepo(File(app.filesDir, "dem"), prefs)
     private val geocoder = Geocoder(prefs)
     private val elevation = ElevationService(prefs)
     val map = MapController(prefs)
@@ -107,6 +109,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { roadStatus = "Échec : ${e.message}"; toast(e.message ?: "Erreur réseau") }
             finally { roadsLoading = false; refreshOverlays() }
+        }
+    }
+
+    var zoneJob: Job? = null
+    var zoneBusy by mutableStateOf(false)
+
+    /** Downloads roads + elevation tiles of the current view and keeps them on the device (offline use). */
+    fun downloadZone() {
+        val b = viewBBox ?: return toast("Carte non prête")
+        if (b.areaKm2 > Overpass.MAX_AREA_KM2) return toast("Zone trop grande : zoomez")
+        if (roadClasses.isEmpty()) return toast("Sélectionnez au moins une catégorie de route")
+        zoneJob?.cancel()
+        zoneJob = viewModelScope.launch {
+            zoneBusy = true
+            try {
+                roadStatus = "Zone hors ligne : routes…"
+                val res = overpass.roads(b, roadClasses, forceRefresh = false) { roadStatus = "Zone hors ligne : $it" }
+                val n = dem.prefetch(b) { roadStatus = "Zone hors ligne : $it" }
+                val g = withContext(Dispatchers.Default) { RoadGraph.build(res.ways) }
+                graph = g; refreshOverlays()
+                roadStatus = "Zone enregistrée hors ligne : ${g.edges.size} tronçons, $n tuiles de relief" +
+                    (if (res.missingTiles > 0) " · ⚠ ${res.missingTiles}/${res.totalTiles} zones de routes manquantes (relancez)" else "")
+                toast(if (res.missingTiles > 0) "Zone partielle : relancez pour compléter" else "Zone disponible hors ligne")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { roadStatus = "Échec zone hors ligne : ${e.message}"; toast(e.message ?: "Erreur réseau") }
+            finally { zoneBusy = false }
         }
     }
 
@@ -331,6 +359,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var genDifficulty by mutableStateOf<Difficulty?>(null)
     var genCorners by mutableStateOf("")
     var genGain by mutableStateOf("")
+    var genAvoidResidential by mutableStateOf(false)
+    var genMinSpeed by mutableStateOf("")        // km/h : exclut les routes limitées à cette vitesse ou moins
+    var genExcludeNames by mutableStateOf("")    // noms de rues séparés par des virgules
+    var genMaxGradient by mutableStateOf("")     // % : écarte les circuits dont la pente max dépasse (une fois les altitudes connues)
     var genRunning by mutableStateOf(false)
     var genProgress by mutableStateOf("")
     var candidates by mutableStateOf<List<Candidate>>(emptyList())
@@ -344,7 +376,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val center = map.center ?: return toast("Carte non prête")
         val params = try {
             GeneratorParams(center, genRadius.toDouble(), genMin.toDouble(), genMax.toDouble(), genType,
-                genCorners.toIntOrNull(), genDifficulty, genGain.toDoubleOrNull(), maxResults = 10, seed = System.nanoTime() % 100000)
+                genCorners.toIntOrNull(), genDifficulty, genGain.toDoubleOrNull(), maxResults = 10, seed = System.nanoTime() % 100000,
+                avoidResidential = genAvoidResidential, minSpeedLimitKmh = genMinSpeed.toIntOrNull(),
+                excludedNames = genExcludeNames.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet())
         } catch (e: IllegalArgumentException) { return toast(e.message ?: "Paramètres invalides") }
         genCancel = false
         genJob?.cancel()
@@ -361,7 +395,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val g = withContext(Dispatchers.Default) { RoadGraph.build(res.ways) }
                 val gen = Generator(g)
                 val list = withContext(Dispatchers.Default) {
-                    gen.generate(params, shouldStop = { genCancel }, progress = { genProgress = it })
+                    gen.generate(params, shouldStop = { genCancel }, progress = { genProgress = it }, onPartial = { part ->
+                        // live preview: show the best loops found so far while the search continues
+                        viewModelScope.launch { if (genRunning) { candidates = part; if (selectedCandidate !in part.indices) selectedCandidate = 0; refreshOverlays() } }
+                    })
                 }
                 var out = list
                 if (out.isNotEmpty() && prefs.fetchElevation && !genCancel) {
@@ -369,6 +406,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     out = out.mapIndexed { i, c ->
                         if (i >= 4) c else elevation.forPoints(c.points)?.let { gen.rescoreWithElevation(c, it, params) } ?: c
                     }.sortedByDescending { it.score }
+                }
+                genMaxGradient.toDoubleOrNull()?.let { lim ->
+                    val before = out.size
+                    out = out.filter { (it.stats.elevation?.maxGradientPct ?: 0.0) <= lim }
+                    if (out.size < before) genProgress = "${before - out.size} circuit(s) écarté(s) : pente max > ${lim.toInt()} %"
                 }
                 lastGenParams = params; lastGenerator = gen
                 candidates = out
@@ -477,6 +519,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         catch (e: Exception) { toast("Import impossible : ${e.message}") }
     }
 
+    /** Real elevation data fetched for the BeamNG heightmap (circuit id → field). */
+    var beamTerrain by mutableStateOf<Pair<String, com.trackforge.core.terrain.HeightField>?>(null)
+    var beamBusy by mutableStateOf(false)
+
+    fun fetchBeamTerrain(c: Circuit) {
+        viewModelScope.launch {
+            beamBusy = true
+            try {
+                val bb = BBox.of(c.points)
+                val tb = BBox.around(bb.center, maxOf(bb.widthMeters, bb.heightMeters) / 2 + 300.0)
+                beamTerrain = c.id to dem.field(tb, maxTiles = 12)
+                toast("Relief réel prêt : le zip BeamNG inclura un heightmap 16 bits")
+            } catch (e: Exception) { toast("Relief indisponible : ${e.message}") }
+            finally { beamBusy = false }
+        }
+    }
+
     /** Renders the circuit in [fmt] to a cache file. BeamNG yields a zip of an intermediate project. */
     fun exportToFile(c: Circuit, fmt: ExportFormat): File {
         val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
@@ -486,7 +545,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ExportFormat.GPX -> f.writeText(GpxExporter.export(c))
             ExportFormat.GEOJSON -> f.writeText(GeoJsonExporter.export(c))
             ExportFormat.KML -> f.writeText(KmlExporter.export(c))
-            ExportFormat.BEAMNG -> f.writeBytes(BeamNgExporter.zip(BeamNgExporter.export(c)))
+            ExportFormat.BEAMNG -> f.writeBytes(BeamNgExporter.zip(BeamNgExporter.export(c, beamTerrain?.takeIf { it.first == c.id }?.second)))
         }
         return f
     }
@@ -533,8 +592,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selectedEdge = null; refreshOverlays()
     }
 
-    fun clearCache() { overpass.clear(); toast("Cache routes vidé") }
-    fun cacheSize() = overpass.cacheSizeBytes()
+    fun clearCache() { overpass.clear(); dem.clear() }
+    fun cacheSize() = overpass.cacheSizeBytes() + dem.sizeBytes()
     fun reloadMapStyle() { map.loadStyle() }
 
     // Must stay LAST: Kotlin runs initializers in declaration order, and these calls use every property above.

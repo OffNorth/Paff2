@@ -33,6 +33,12 @@ data class GeneratorParams(
     val maxResults: Int = 10,
     val seed: Long = 42,
     val timeBudgetMs: Long = 10_000,
+    /** Excludes residential / service / living streets from the search (faster, more "road-like" loops). */
+    val avoidResidential: Boolean = false,
+    /** Excludes roads with a posted limit at or below this value (km/h). Roads without a posted limit are kept. */
+    val minSpeedLimitKmh: Int? = null,
+    /** Way names (case-insensitive) that must not be used. */
+    val excludedNames: Set<String> = emptySet(),
 ) {
     init {
         require(minLengthM > 0 && maxLengthM > minLengthM) { "Longueurs invalides" }
@@ -67,9 +73,18 @@ class Generator(private val fullGraph: RoadGraph) {
         params: GeneratorParams,
         shouldStop: () -> Boolean = { false },
         progress: (String) -> Unit = {},
+        /** Called regularly with the best loops found so far (live preview). */
+        onPartial: (List<Candidate>) -> Unit = {},
     ): List<Candidate> {
         val t0 = System.currentTimeMillis()
-        val graph = fullGraph.within(params.center, params.radiusM).prunedDeadEnds()
+        cache.clear()
+        val excluded = params.excludedNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val lowClasses = setOf("residential", "service", "living_street", "unclassified_never")
+        val graph = fullGraph.within(params.center, params.radiusM).filtered { e ->
+            !(params.avoidResidential && e.highway in lowClasses) &&
+                !(params.minSpeedLimitKmh != null && (e.maxspeedKmh ?: Int.MAX_VALUE) <= params.minSpeedLimitKmh) &&
+                !(excluded.isNotEmpty() && e.name?.lowercase() in excluded)
+        }.prunedDeadEnds()
         if (graph.edges.isEmpty()) return emptyList()
         progress("Graphe : ${graph.nodes.size} carrefours, ${graph.edges.size} tronçons")
 
@@ -87,23 +102,29 @@ class Generator(private val fullGraph: RoadGraph) {
             if (shouldStop() || System.currentTimeMillis() - t0 > params.timeBudgetMs || found.size >= maxRaw) break
             si++
             searchFrom(graph, st.id, params, rnd, curv, found, 25, 20_000, t0, shouldStop)
-            if (si % 10 == 0) progress("Recherche : ${found.size} boucles depuis $si points de départ")
+            if (si % 10 == 0) {
+                progress("Recherche : ${found.size} boucles depuis $si points de départ")
+                if (found.isNotEmpty()) onPartial(select(found, cache, params, 4))
+            }
         }
         progress("Évaluation de ${found.size} boucles…")
 
-        val evaluated = ArrayList<Candidate>()
-        for ((edgeSet, arcs) in found) {
-            if (shouldStop()) break
-            evaluated.add(evaluate(arcs, edgeSet, params))
-        }
-        evaluated.sortByDescending { it.score }
-        // greedy de-duplication: reject loops sharing too much road with a better one
+        // evaluation is cheap, so it is not skipped on cancel: "stop" keeps the best loops found so far
+        val chosen = select(found, cache, params, params.maxResults)
+        progress("${chosen.size} circuits retenus")
+        return chosen
+    }
+
+    private val cache = HashMap<Set<Int>, Candidate>()
+
+    /** Scores every found loop (cached) and keeps the best non-overlapping ones. */
+    private fun select(found: Map<Set<Int>, List<Arc>>, cache: HashMap<Set<Int>, Candidate>, params: GeneratorParams, max: Int): List<Candidate> {
+        val evaluated = found.map { (edgeSet, arcs) -> cache.getOrPut(edgeSet) { evaluate(arcs, edgeSet, params) } }.sortedByDescending { it.score }
         val chosen = ArrayList<Candidate>()
-        for (c in evaluated) {
-            if (chosen.size >= params.maxResults) break
+        for (c in evaluated) {   // greedy de-duplication: reject loops sharing too much road with a better one
+            if (chosen.size >= max) break
             if (chosen.none { overlap(it, c) > 0.5 }) chosen.add(c)
         }
-        progress("${chosen.size} circuits retenus")
         return chosen
     }
 

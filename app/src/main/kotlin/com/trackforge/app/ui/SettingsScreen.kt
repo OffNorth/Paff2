@@ -40,7 +40,7 @@ fun SettingsScreen(vm: AppViewModel) {
             p.fetchElevation = fetchEle; p.cacheDays = days.toInt(); vm.reloadMapStyle(); vm.toast("Réglages enregistrés")
         }) { Text("Enregistrer") }
         HorizontalDivider()
-        Text("Cache des routes : ${cache / 1024} Ko (utilisable hors connexion)", style = MaterialTheme.typography.bodyMedium)
+        Text("Données hors ligne (routes + relief) : ${cache / 1024} Ko (utilisable hors connexion)", style = MaterialTheme.typography.bodyMedium)
         OutlinedButton({ vm.clearCache(); cache = vm.cacheSize() }) { Text("Vider le cache") }
         Text("Données © contributeurs OpenStreetMap (ODbL). Altitudes : Copernicus DEM via l'API configurée (≈ 90 m de résolution : précision limitée).", style = MaterialTheme.typography.labelSmall, color = Muted)
         Text("TrackForge 0.1.0", style = MaterialTheme.typography.labelSmall, color = Muted)

@@ -122,6 +122,13 @@ class RoadGraph(val nodes: Map<Long, GraphNode>, val edges: List<GraphEdge>) {
     }
 
     /** Sub-graph restricted to edges entirely within [radiusM] of [center]. */
+    fun filtered(keepEdge: (GraphEdge) -> Boolean): RoadGraph {
+        val keep = edges.filter(keepEdge)
+        val ids = HashSet<Long>()
+        keep.forEach { ids.add(it.from); ids.add(it.to) }
+        return RoadGraph(nodes.filterKeys { it in ids }, keep)
+    }
+
     fun within(center: LatLon, radiusM: Double): RoadGraph {
         val keep = edges.filter { e -> e.geometry.all { Geo.distance(center, it) <= radiusM } }
         val ids = HashSet<Long>()

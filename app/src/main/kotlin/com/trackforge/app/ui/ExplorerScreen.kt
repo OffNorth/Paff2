@@ -102,6 +102,10 @@ fun ExplorerScreen(vm: AppViewModel) {
                     Spacer(Modifier.width(6.dp)); Text("Charger la vue")
                 }
             }
+            OutlinedButton({ vm.downloadZone() }, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = !vm.zoneBusy && !vm.roadsLoading && vm.canLoadView()) {
+                if (vm.zoneBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Default.CloudDownload, null)
+                Spacer(Modifier.width(6.dp)); Text("Enregistrer cette zone hors ligne (routes + relief)")
+            }
             vm.selectedEdge?.let { e ->
                 Spacer(Modifier.height(8.dp)); HorizontalDivider(color = PanelHigh); Spacer(Modifier.height(8.dp))
                 Text((e.name ?: "(sans nom)") + (e.ref?.let { " · $it" } ?: ""), style = MaterialTheme.typography.titleSmall)

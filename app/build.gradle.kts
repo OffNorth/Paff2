@@ -12,13 +12,16 @@ android {
         applicationId = "com.trackforge.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.1.11"
+        versionCode = 12
+        versionName = "0.2.0"
         // arm64 + armv7 cover real phones/tablets; add "x86_64" for emulators.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += "x86_64" }   // émulateur CI x86_64 (le release reste arm64 + armv7)
+        }
         release {
             // Not minified on purpose: MapLibre (JNI) and kotlinx.serialization can't be validated under R8 without a device.
             isMinifyEnabled = false

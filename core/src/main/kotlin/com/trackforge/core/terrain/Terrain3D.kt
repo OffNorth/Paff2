@@ -39,7 +39,9 @@ class TerrainMesh(
     }
 }
 
-class Camera3D(var azimuthDeg: Double = 30.0, var pitchDeg: Double = 50.0, var distance: Double = 6000.0, var fovDeg: Double = 50.0) {
+/** [targetX]/[targetY] = local metres of the look-at point (null: mesh centre); [targetHeightM] = metres above ground at the target (fly-through). */
+class Camera3D(var azimuthDeg: Double = 30.0, var pitchDeg: Double = 50.0, var distance: Double = 6000.0, var fovDeg: Double = 50.0,
+               val targetX: Double? = null, val targetY: Double? = null, val targetHeightM: Double = 0.0) {
     /** Eye position and orthonormal basis looking at [target]. */
     class Basis(val ex: Double, val ey: Double, val ez: Double, val rx: Double, val ry: Double, val rz: Double,
                 val ux: Double, val uy: Double, val uz: Double, val fx: Double, val fy: Double, val fz: Double)
@@ -94,8 +96,9 @@ object SceneBuilder {
         val n = mesh.n
         val zs = (mesh.maxH - mesh.minH).coerceAtLeast(1f)
         fun wz(hh: Double) = (hh - mesh.minH) * exaggeration
-        val tz = wz((mesh.minH + mesh.maxH) / 2.0)
-        val b = cam.basis(0.0, 0.0, tz)
+        val tx = cam.targetX ?: 0.0; val ty = cam.targetY ?: 0.0
+        val tz = if (cam.targetX != null) wz(mesh.heightAt(tx, ty)) + cam.targetHeightM else wz((mesh.minH + mesh.maxH) / 2.0)
+        val b = cam.basis(tx, ty, tz)
         val f = 0.5 * h / tan(Math.toRadians(cam.fovDeg) / 2)
         val cx = w / 2f; val cy = h / 2f
 

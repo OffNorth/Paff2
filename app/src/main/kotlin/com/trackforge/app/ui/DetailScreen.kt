@@ -112,6 +112,18 @@ fun DetailScreen(vm: AppViewModel) {
                     if (vm.view3d) Text(if (vm.prefs.demUrl.isBlank()) "Vue 3D inclinée avec rotation. Pour le relief réel, renseignez une source de tuiles d'altitude dans Réglages." else "Relief 3D actif (source d'altitude configurée).",
                         style = MaterialTheme.typography.labelSmall, color = Muted)
                     Spacer(Modifier.height(10.dp))
+                    val lap = remember(c.id, c.updatedAt, c.config.direction) { com.trackforge.core.analysis.LapEstimator.estimate(c.orderedPoints(), c.closed) }
+                    if (lap != null) {
+                        Text("Tour estimé (indicatif)", style = MaterialTheme.typography.titleSmall)
+                        val t = lap.lapTimeS.roundToInt()
+                        Text("%d:%02d · moyenne %d km/h · vmax %d · vmin %d km/h".format(t / 60, t % 60, lap.avgSpeedKmh.roundToInt(), lap.topSpeedKmh.roundToInt(), lap.minSpeedKmh.roundToInt()), style = MaterialTheme.typography.bodyMedium)
+                        lap.sectors.forEach { sc ->
+                            val st = sc.timeS.roundToInt()
+                            Text("Secteur ${sc.index} : ${st / 60}:%02d · ${sc.avgKmh.roundToInt()} km/h moy. · ${sc.minKmh.roundToInt()} km/h mini".format(st % 60), style = MaterialTheme.typography.bodySmall, color = Muted)
+                        }
+                        Text("Modèle simple (adhérence µ=0,8, 160 km/h max, accélération 4,5 m/s², freinage 8 m/s²) : ni pente, ni revêtement, ni pilote. Sert à comparer des tracés, pas à prédire un chrono.", style = MaterialTheme.typography.labelSmall, color = Muted)
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Text("Virages (${s.cornerCount})", style = MaterialTheme.typography.titleSmall)
                     if (s.corners.isEmpty()) Text("Aucun virage significatif détecté.", style = MaterialTheme.typography.bodySmall, color = Muted)
                     s.corners.forEach { CornerRow(it) }

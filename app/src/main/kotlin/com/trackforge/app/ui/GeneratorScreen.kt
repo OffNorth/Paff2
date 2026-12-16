@@ -53,12 +53,22 @@ fun GeneratorScreen(vm: AppViewModel) {
                         OutlinedTextField(vm.genCorners, { vm.genCorners = it.filter(Char::isDigit).take(3) }, Modifier.weight(1f), singleLine = true, label = { Text("Virages souhaités") })
                         OutlinedTextField(vm.genGain, { vm.genGain = it.filter { c -> c.isDigit() }.take(5) }, Modifier.weight(1f), singleLine = true, label = { Text("Dénivelé + (m)") })
                     }
+                    Text("Filtres", style = MaterialTheme.typography.labelMedium, color = Muted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(vm.genAvoidResidential, { vm.genAvoidResidential = it }); Spacer(Modifier.width(8.dp))
+                        Text("Éviter les rues résidentielles / de service", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(vm.genMinSpeed, { vm.genMinSpeed = it.filter(Char::isDigit).take(3) }, Modifier.weight(1f), singleLine = true, label = { Text("Exclure ≤ (km/h)") })
+                        OutlinedTextField(vm.genMaxGradient, { vm.genMaxGradient = it.filter(Char::isDigit).take(2) }, Modifier.weight(1f), singleLine = true, label = { Text("Pente max (%)") })
+                    }
+                    OutlinedTextField(vm.genExcludeNames, { vm.genExcludeNames = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Rues à exclure (séparées par des virgules)") })
                     Text("Catégories de routes : ${vm.roadClasses.joinToString { it.label }} (modifiables dans Explorer).", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (vm.genRunning) {
-                            OutlinedButton({ vm.cancelGenerate() }) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(4.dp)); Text("Annuler") }
+                            OutlinedButton({ vm.cancelGenerate() }) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(4.dp)); Text("Arrêter et garder") }
                             Spacer(Modifier.width(10.dp)); CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else Button({ vm.generate(); expanded = false }) { Icon(Icons.Default.AutoAwesome, null); Spacer(Modifier.width(6.dp)); Text("Générer") }
                         Spacer(Modifier.width(10.dp))

@@ -24,7 +24,8 @@ import java.util.zip.ZipOutputStream
 object BeamNgExporter {
     fun slug(name: String) = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "circuit" }
 
-    fun export(c: Circuit): Map<String, ByteArray> {
+    /** [terrain] (real elevation data) adds a 16-bit heightmap covering exactly the exported terrain box. */
+    fun export(c: Circuit, terrain: com.trackforge.core.terrain.HeightField? = null, heightmapSize: Int = 1024): Map<String, ByteArray> {
         val pts = c.pathForExport()
         require(pts.size >= 3) { "Circuit trop court" }
         val bbox = BBox.of(pts)
@@ -76,8 +77,20 @@ object BeamNgExporter {
             put("origin", buildJsonObject { put("lat", origin.lat); put("lon", origin.lon) })
             put("terrainSizeMeters", Math.ceil(maxOf(tb.widthMeters, tb.heightMeters)))
         }))
+        val hm = terrain?.let { com.trackforge.core.terrain.Heightmap.render(it, tb, heightmapSize) }
+        if (hm != null) {
+            files["$root/data/heightmap_16bit.png"] = hm.png
+            addFile("data/heightmap.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+                put("file", "heightmap_16bit.png"); put("sizePx", hm.size); put("bitDepth", 16)
+                put("minHeightM", hm.minH); put("maxHeightM", hm.maxH); put("heightScaleM", hm.heightScale)
+                put("metersPerPixel", hm.metersPerPixel); put("sourceResolutionMetersPerPixel", hm.sourceMetersPerPixel)
+                put("south", tb.south); put("west", tb.west); put("north", tb.north); put("east", tb.east)
+                put("rowZero", "nord"); put("source", "Terrarium (SRTM/…) — lissé, sans ponts ni remblais")
+                put("note", "Hauteur = minHeightM + valeur/65535 × heightScaleM. Résolution réelle des données = sourceResolutionMetersPerPixel ; le ré-échantillonnage ne crée pas de détail.")
+            }))
+        }
         val missing = buildJsonArray {
-            add("terrain (.ter) / heightmap"); add("materials & textures"); add("spawn point / playable level validation")
+            if (hm == null) add("terrain (.ter) / heightmap") else add("terrain (.ter) : importer data/heightmap_16bit.png dans le World Editor (non fait ici)"); add("materials & textures"); add("spawn point / playable level validation")
             if (ele == null) add("elevation of the track")
         }
         addFile("manifest.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
@@ -98,6 +111,7 @@ object BeamNgExporter {
               data/centerline_local.csv     axe de piste en mètres (x=est, y=nord, z=haut) + largeur
               data/centerline.geojson       géométrie complète (WGS84) avec métadonnées
               data/terrain_request.json     emprise à télécharger dans un MNT pour fabriquer le heightmap
+              data/heightmap_16bit.png      (si présent) heightmap 16 bits réel + data/heightmap.json (échelle, emprise)
               levels/$id/                   squelette de niveau : info.json + DecalRoad (items.level.json)
               manifest.json                 état de l'export et éléments manquants
 

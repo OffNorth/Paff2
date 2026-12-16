@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.1.11.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.2.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -159,3 +159,14 @@ Depuis v0.1.7 : « Simuler 3D » sur chaque circuit candidat du générateur ouv
 ## Serveur Overpass auto-hébergé
 
 Voir `server/README.md` (docker-compose + HTTPS Caddy + script `check.sh`). Non exécuté en environnement de dev : à valider au premier démarrage.
+
+## Nouveautés v0.2.0
+
+- **Hors ligne** : bouton « Enregistrer cette zone hors ligne » (Explorer) : routes OSM + tuiles de relief gardées dans le stockage de l'app (non purgé par le système) → générateur, relief 3D et export fonctionnent sans réseau sur cette zone.
+- **Générateur** : aperçu en direct des meilleures boucles pendant la recherche ; « Arrêter et garder » conserve les boucles déjà trouvées ; filtres : éviter les rues résidentielles, exclure les routes limitées à ≤ X km/h, exclure des noms de rues, pente max (appliquée une fois les altitudes connues).
+- **Relief 3D** : survol animé du circuit (caméra qui suit le tracé, ×1/×2/×4, vitesse constante : repérage, pas un profil réel).
+- **Tour estimé** et **temps par secteur** (modèle simple d'adhérence et d'accélération/freinage ; indicatif).
+- **BeamNG** : option « heightmap réel » : PNG 16 bits (relief Terrarium) calé sur l'emprise du terrain + `heightmap.json` (échelle, emprise, résolution réelle des données). Toujours un export intermédiaire : pas de .ter ni de map jouable.
+- **CI** (`.github/workflows/ci.yml`) : tests, lint, APK, validation du style, backend, démarrage sur émulateur.
+
+Non réalisé (honnêtement) : texture satellite sur le relief 3D, moteur 3D OpenGL, déplacement de points depuis la 3D, partage par QR code / lien, thème clair, anglais, mise en page tablette, et surtout le test sur appareil réel (à faire par l'utilisateur).
