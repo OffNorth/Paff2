@@ -73,8 +73,18 @@ class TextureMap(
 /** Building prism in the local metric frame. */
 class LocalBuilding(val ring: List<Pair<Double, Double>>, val heightM: Double, val heightKnown: Boolean)
 class LocalArea(val ring: List<Pair<Double, Double>>, val kind: com.trackforge.core.osm.AreaKind)
+class LocalPoint(val x: Double, val y: Double, val heightM: Double, val heightKnown: Boolean)
+class LocalScene(val buildings: List<LocalBuilding>, val areas: List<LocalArea>, val trees: List<LocalPoint>, val lamps: List<LocalPoint>)
 
 object FeatureLocalizer {
+    fun localizeAll(f: com.trackforge.core.osm.OsmFeatures, mesh: TerrainMesh, maxBuildings: Int = 4000, maxTrees: Int = 3000, maxLamps: Int = 1500): LocalScene {
+        val (b, a) = localize(f, mesh, maxBuildings)
+        val loc = com.trackforge.core.geo.Geo.Local(mesh.origin)
+        fun pts(l: List<com.trackforge.core.osm.PointFeature>, max: Int) = l.map { LocalPoint(loc.x(it.pos), loc.y(it.pos), it.heightM, it.heightKnown) }
+            .filter { abs(it.x) <= mesh.sizeX / 2 && abs(it.y) <= mesh.sizeY / 2 }.sortedBy { it.x * it.x + it.y * it.y }.take(max)
+        return LocalScene(b, a, pts(f.trees, maxTrees), pts(f.lamps, maxLamps))
+    }
+
     /** Converts OSM features to the mesh frame, drops what lies outside the mesh and keeps the [maxBuildings] closest to the centre. */
     fun localize(f: com.trackforge.core.osm.OsmFeatures, mesh: TerrainMesh, maxBuildings: Int = 4000): Pair<List<LocalBuilding>, List<LocalArea>> {
         val loc = com.trackforge.core.geo.Geo.Local(mesh.origin)
@@ -106,6 +116,8 @@ class SceneRenderer(
     private val texture: TextureMap? = null,
     buildings: List<LocalBuilding> = emptyList(),
     areas: List<LocalArea> = emptyList(),
+    trees: List<LocalPoint> = emptyList(),
+    lamps: List<LocalPoint> = emptyList(),
 ) {
     private val n = mesh.n
     private val zs = (mesh.maxH - mesh.minH).coerceAtLeast(1f)
@@ -116,7 +128,8 @@ class SceneRenderer(
     private val segs: List<Pair<Pair<Double, Double>, Pair<Double, Double>>> =
         (0 until max(0, track.size - 1)).map { track[it] to track[it + 1] } + (if (closed && track.size > 1) listOf(track.last() to track.first()) else emptyList())
 
-    private class Prism(val ring: List<Pair<Double, Double>>, val heightM: Double, val known: Boolean, val tris: List<IntArray>, val cells: IntArray, val cx: Double, val cy: Double)
+    private class Prism(val ring: List<Pair<Double, Double>>, val heightM: Double, val known: Boolean, val tris: List<IntArray>, val cells: IntArray, val cx: Double, val cy: Double, val color: Int? = null, val lift: Double = 0.0)
+    private class Cone(val x: Double, val y: Double, val radius: Double, val heightM: Double, val lift: Double, val cell: Int)
     private val prisms: List<Prism> = buildings.mapNotNull { bd ->
         if (bd.ring.size < 3) return@mapNotNull null
         val ring = if (Poly.area2(bd.ring) < 0) bd.ring.reversed() else bd.ring   // CCW: outward wall normal = (dy, -dx)
@@ -125,7 +138,16 @@ class SceneRenderer(
         val cs = intArrayOf(cellOf(xs.min(), ys.min()), cellOf(xs.max(), ys.min()), cellOf(xs.max(), ys.max()), cellOf(xs.min(), ys.max()), cellOf(cx, cy))
         Prism(ring, bd.heightM, bd.heightKnown, Poly.triangulate(ring), cs, cx, cy)
     }
-    private val prismTriTotal = prisms.sumOf { it.ring.size * 2 + it.tris.size }
+    private fun sq(x: Double, y: Double, h: Double) = listOf(x - h to y - h, x + h to y - h, x + h to y + h, x - h to y + h)
+    private fun smallPrism(x: Double, y: Double, half: Double, height: Double, lift: Double, color: Int): Prism {
+        val ring = sq(x, y, half); val c = cellOf(x, y)
+        return Prism(ring, height, true, Poly.triangulate(ring), intArrayOf(c), x, y, color, lift)
+    }
+    private val treePrisms = trees.map { smallPrism(it.x, it.y, 0.28, it.heightM * 0.38, 0.0, 0xFF6B4A2F.toInt()) }
+    private val lampPrisms = lamps.flatMap { listOf(smallPrism(it.x, it.y, 0.13, it.heightM, 0.0, 0xFF5A6068.toInt()), smallPrism(it.x, it.y, 0.38, 0.32, it.heightM, 0xFFE8E2B0.toInt())) }
+    private val cones = trees.map { Cone(it.x, it.y, it.heightM * 0.30, it.heightM * 0.70, it.heightM * 0.30, cellOf(it.x, it.y)) }
+    private val allPrisms: List<Prism> = prisms + treePrisms + lampPrisms
+    private val prismTriTotal = allPrisms.sumOf { it.ring.size * 2 + it.tris.size } + cones.size * 6
     /** 0 = none, 1 = wood, 2 = water — per ground cell, from polygon containment of the cell centre. */
     private val cellTint = ByteArray(cells).also { t ->
         for (a in areas) {
@@ -187,7 +209,7 @@ class SceneRenderer(
         tri: (Float, Float, Float, Float, Float, Float, Int, Boolean) -> Unit,
     ) {
         val m = pr.ring.size
-        val gz = DoubleArray(m) { wz(mesh.heightAt(pr.ring[it].first, pr.ring[it].second), exag) }
+        val gz = DoubleArray(m) { wz(mesh.heightAt(pr.ring[it].first, pr.ring[it].second), exag) + pr.lift * exag }
         val topZ = gz.min() + pr.heightM * exag
         val bx = FloatArray(m); val by = FloatArray(m); val tx = FloatArray(m); val ty = FloatArray(m)
         var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -205,7 +227,7 @@ class SceneRenderer(
         }
         if (maxX < 0 || minX > w || maxY < 0 || minY > h) return
         if (maxX - minX < 1.2f && maxY - minY < 1.2f) return   // sub-pixel: not worth drawing
-        val base = if (texture != null) 0xFFFFFFFF.toInt() else if (pr.known) 0xFFD6CEC4.toInt() else 0xFFC0BEC6.toInt()
+        val base = if (pr.color != null) pr.color else if (texture != null) 0xFFFFFFFF.toInt() else if (pr.known) 0xFFD6CEC4.toInt() else 0xFFC0BEC6.toInt()
         for (k in 0 until m) {
             val a = pr.ring[k]; val c = pr.ring[(k + 1) % m]; val k1 = (k + 1) % m
             val dx = c.first - a.first; val dy = c.second - a.second; val len = sqrt(dx * dx + dy * dy); if (len < 1e-6) continue
@@ -220,6 +242,35 @@ class SceneRenderer(
         if (b.ez > topZ) {
             val roof = shade(base, 1.05f)
             for (t in pr.tris) tri(tx[t[0]], ty[t[0]], tx[t[1]], ty[t[1]], tx[t[2]], ty[t[2]], roof, true)
+        }
+    }
+
+    private fun emitCone(cn: Cone, b: Camera3D.Basis, p: Proj, exag: Double, w: Float, h: Float, tri: (Float, Float, Float, Float, Float, Float, Int) -> Unit) {
+        val seg = 6
+        val g = wz(mesh.heightAt(cn.x, cn.y), exag)
+        val z0 = g + cn.lift * exag; val z1 = z0 + cn.heightM * exag
+        fun pr(x: Double, y: Double, z: Double): Pair<Float, Float>? {
+            val dx = x - b.ex; val dy = y - b.ey; val dz = z - b.ez
+            val zc = dx * b.fx + dy * b.fy + dz * b.fz
+            if (zc <= NEAR) return null
+            return (p.cx + p.f * (dx * b.rx + dy * b.ry + dz * b.rz) / zc).toFloat() to (p.cy - p.f * (dx * b.ux + dy * b.uy + dz * b.uz) / zc).toFloat()
+        }
+        val apex = pr(cn.x, cn.y, z1) ?: return
+        val ring = Array(seg) { k -> val a = 2 * PI * k / seg; pr(cn.x + cn.radius * cos(a), cn.y + cn.radius * sin(a), z0) ?: return }
+        val minX = min(apex.first, ring.minOf { it.first }); val maxX = max(apex.first, ring.maxOf { it.first })
+        val minY = min(apex.second, ring.minOf { it.second }); val maxY = max(apex.second, ring.maxOf { it.second })
+        if (maxX < 0 || minX > w || maxY < 0 || minY > h || (maxX - minX < 1.2f && maxY - minY < 1.2f)) return
+        val lx = -0.5; val ly = 0.6; val lz = 0.62; val ll = sqrt(lx * lx + ly * ly + lz * lz)
+        val slope = cn.radius / (cn.heightM * exag).coerceAtLeast(0.1)
+        for (k in 0 until seg) {
+            val a = 2 * PI * (k + 0.5) / seg
+            val nx = cos(a); val ny = sin(a); val nz = slope; val nl = sqrt(nx * nx + ny * ny + nz * nz)
+            val vx = b.ex - cn.x; val vy = b.ey - cn.y; val vz = b.ez - (z0 + z1) / 2
+            if ((nx * vx + ny * vy + nz * vz) / nl <= 0) continue
+            val lam = max(0.0, (nx * lx + ny * ly + nz * lz) / (nl * ll))
+            val c = shade(0xFF3E7D4A.toInt(), (0.55 + 0.6 * lam).toFloat())
+            val a2 = ring[k]; val b2 = ring[(k + 1) % seg]
+            tri(a2.first, a2.second, b2.first, b2.second, apex.first, apex.second, c)
         }
     }
 
@@ -332,11 +383,12 @@ class SceneRenderer(
 
         // building prisms: culled, bucketed after the last-drawn ground cell they touch
         val prismBuckets = HashMap<Int, MutableList<Int>>()
-        for ((pi, pr) in prisms.withIndex()) {
+        for ((pi, pr) in allPrisms.withIndex()) {
             var best = -1; var bestRank = -1
             for (c0 in pr.cells) { val r = rankI[c0 % (n - 1)] * (n - 1) + rankJ[c0 / (n - 1)]; if (r > bestRank) { bestRank = r; best = c0 } }
             prismBuckets.getOrPut(best) { ArrayList() }.add(pi)
         }
+        for ((ci2, cn) in cones.withIndex()) prismBuckets.getOrPut(cn.cell) { ArrayList() }.add(allPrisms.size + ci2)
         val llx = -0.5 / 0.78; val lly = 0.6 / 0.78
         var vc = 0
         fun emit(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float, color: Int, ua: Float = 0f, va: Float = 0f, ub: Float = 0f, vb: Float = 0f, uc: Float = 0f, vc2: Float = 0f) {
@@ -369,10 +421,21 @@ class SceneRenderer(
                 emit(q.sx[0], q.sy[0], q.sx[1], q.sy[1], q.sx[2], q.sy[2], col, u, v, u, v, u, v)
                 emit(q.sx[0], q.sy[0], q.sx[2], q.sy[2], q.sx[3], q.sy[3], col, u, v, u, v, u, v)
             }
-            prismBuckets[j * (n - 1) + i]?.sortedByDescending { pi -> val pr = prisms[pi]; (pr.cx - b.ex) * (pr.cx - b.ex) + (pr.cy - b.ey) * (pr.cy - b.ey) }?.forEach { pi ->
-                emitPrism(prisms[pi], b, p, exag, w, h, llx, lly) { ax, ay, bx, by, cx, cy, color, isRoof ->
-                    val tp = texture?.buildingPx
-                    emit(ax, ay, bx, by, cx, cy, if (texture != null) color else color, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f)
+            prismBuckets[j * (n - 1) + i]?.sortedByDescending { pi ->
+                val (ox, oy) = if (pi < allPrisms.size) allPrisms[pi].cx to allPrisms[pi].cy else cones[pi - allPrisms.size].let { it.x to it.y }
+                (ox - b.ex) * (ox - b.ex) + (oy - b.ey) * (oy - b.ey)
+            }?.forEach { pi ->
+                if (pi < allPrisms.size) {
+                    val pr = allPrisms[pi]
+                    emitPrism(pr, b, p, exag, w, h, llx, lly) { ax, ay, bx, by, cx, cy, color, _ ->
+                        val tp = if (pr.color != null) texture?.startPx else texture?.buildingPx
+                        emit(ax, ay, bx, by, cx, cy, color, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f)
+                    }
+                } else {
+                    emitCone(cones[pi - allPrisms.size], b, p, exag, w, h) { ax, ay, bx, by, cx, cy, color ->
+                        val tp = texture?.startPx
+                        emit(ax, ay, bx, by, cx, cy, color, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f, tp?.first ?: 0f, tp?.second ?: 0f)
+                    }
                 }
             }
         }

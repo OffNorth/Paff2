@@ -105,7 +105,7 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
             val r = vm.loadFeatures(area) { featNote = it }
             features = r.features
             featNote = (if (r.missingTiles > 0) "⚠ ${r.missingTiles}/${r.totalTiles} zones manquantes (serveur saturé) · " else "") +
-                "${r.features.buildings.size} bâtiments (${r.features.knownHeightCount} avec hauteur OSM, les autres estimés à ${com.trackforge.core.osm.Features.DEFAULT_HEIGHT_M.toInt()} m)" +
+                "${r.features.buildings.size} bâtiments (${r.features.knownHeightCount} avec hauteur OSM, les autres estimés à ${com.trackforge.core.osm.Features.DEFAULT_HEIGHT_M.toInt()} m) · ${r.features.trees.size} arbres · ${r.features.lamps.size} lampadaires" +
                 (if (d.area.areaKm2 > 12.0) " · limité au centre de la zone" else "")
         } catch (e: Exception) { featError = e.message ?: "Erreur réseau" }
         finally { featBusy = false }
@@ -127,9 +127,9 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
     val local = remember(data, pts.toList()) { loc?.let { l -> pts.map { l.x(it) to l.y(it) } } ?: emptyList() }
     val localFeatures = remember(data, features, showFeatures) {
         val d = data; val f = features
-        if (d != null && f != null && showFeatures) FeatureLocalizer.localize(f, d.mesh) else (emptyList<LocalBuilding>() to emptyList<LocalArea>())
+        if (d != null && f != null && showFeatures) FeatureLocalizer.localizeAll(f, d.mesh) else LocalScene(emptyList(), emptyList(), emptyList(), emptyList())
     }
-    val renderer = remember(data, local, texture, localFeatures) { data?.let { SceneRenderer(it.mesh, local, c.closed, texture?.map, localFeatures.first, localFeatures.second) } }
+    val renderer = remember(data, local, texture, localFeatures) { data?.let { SceneRenderer(it.mesh, local, c.closed, texture?.map, localFeatures.buildings, localFeatures.areas, localFeatures.trees, localFeatures.lamps) } }
     val cum = remember(local) {
         val t = if (c.closed && local.size > 1) local + local.first() else local
         DoubleArray(t.size).also { a -> for (i in 1 until t.size) a[i] = a[i - 1] + hypot(t[i].first - t[i - 1].first, t[i].second - t[i - 1].second) }
@@ -237,12 +237,12 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
                     texture?.let { t -> Text("Texture : ${t.tileCount} tuiles, zoom ${t.zoom}. Respectez les conditions d'usage du fournisseur de tuiles.", style = MaterialTheme.typography.labelSmall, color = Muted) }
                     if (vm.prefs.satelliteUrl.isBlank()) Text("Satellite : renseignez une URL de tuiles dans Réglages.", style = MaterialTheme.typography.labelSmall, color = Muted)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(showFeatures, { showFeatures = !showFeatures }, { Text("Bâtiments, eau, forêts") })
+                        FilterChip(showFeatures, { showFeatures = !showFeatures }, { Text("Bâtiments, arbres, lampadaires, eau") })
                     }
                     if (showFeatures) {
                         if (featError != null) { Text("Bâtiments indisponibles : $featError", style = MaterialTheme.typography.labelSmall, color = Orange); OutlinedButton({ attempt++ }) { Text("Réessayer les bâtiments") } }
                         else Text(featNote, style = MaterialTheme.typography.labelSmall, color = Muted)
-                        Text("Volumes extrudés depuis les empreintes OSM (toits plats). Lacs/grandes forêts en relation OSM et cours intérieurs absents ; hauteurs estimées signalées en gris-bleu.", style = MaterialTheme.typography.labelSmall, color = Muted)
+                        Text("Éléments cartographiés dans OSM uniquement : volumes extrudés (toits plats), arbres isolés (tronc + couronne, 8 m si hauteur non indiquée), lampadaires (5 m par défaut ; visibles de près, en survol). Les arbres des forêts/parcs non cartographiés un par un ne sont pas générés ; grands lacs/forêts en relation OSM absents. Hauteurs estimées de bâtiments en gris-bleu.", style = MaterialTheme.typography.labelSmall, color = Muted)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton({ fly = !fly; if (fly) editMode = false }) { Text(if (fly) "Arrêter le survol" else "Survol") }

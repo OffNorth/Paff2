@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.4.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.5.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -185,3 +185,9 @@ Non réalisé : traduction anglaise (toutes les chaînes sont écrites en dur en
 
 - **Vue 3D** : bâtiments extrudés depuis les empreintes OSM (hauteur `height` ou `building:levels`×3 m ; sinon **6 m estimés**, signalés en gris-bleu et comptés), lacs/rivières et forêts teintés sur le relief. Limites : toits plats, pas de relations multipolygones (grands lacs/forêts, cours intérieures), arbres individuels non générés, max 4000 bâtiments les plus proches, zone limitée à ~12 km².
 - **Export BeamNG** : `data/buildings.obj` (volumes extrudés posés sur le heightmap), `data/scenery_placements.json` (positions, hauteurs, bois, eau) et `data/asset_mapping.template.json`. Les assets du jeu (bâtiments, arbres, matériaux de route) **ne sont pas utilisés** : leurs noms ne sont pas vérifiables hors du jeu ; le fichier de mapping est à compléter depuis votre installation.
+
+## Nouveautés v0.5.0 — arbres et lampadaires
+
+- **Vue 3D** : arbres (`natural=tree` : tronc + couronne conique ; hauteur OSM sinon 8 m **par défaut**) et lampadaires (`highway=street_lamp` : mât + lanterne ; hauteur OSM sinon 5 m **par défaut**), max 3000 / 1500 les plus proches. Seuls les éléments individuellement cartographiés dans OSM existent : une forêt ou un parc non détaillé n'a pas d'arbres générés (la forêt apparaît comme zone verte).
+- **Export BeamNG** : `scenery_placements.json` contient aussi `trees` et `streetLamps` (position locale, altitude, hauteur, hauteur connue ou non) pour les instancier avec les assets du jeu (à nommer dans `asset_mapping.template.json`, non devinés).
+- Cache OSM : nouveau format (les anciens fichiers « bâtiments » sont ignorés et retéléchargés).

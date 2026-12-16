@@ -171,7 +171,7 @@ class OverpassRepo(private val cacheDir: File, private val prefs: Prefs) {
         for ((i, t) in tiles.withIndex()) {
             onProgress("Bâtiments : zone ${i + 1}/${tiles.size}…")
             try {
-                val r = raw(t, File(cacheDir, "feat_" + key(t, emptySet()) + ".json"), com.trackforge.core.osm.Features.buildQuery(t), false)
+                val r = raw(t, File(cacheDir, "feat2_" + key(t, emptySet()) + ".json"), com.trackforge.core.osm.Features.buildQuery(t), false)
                 parts.add(com.trackforge.core.osm.Features.parse(r.text)); ok++; consecutive = 0
                 if (!r.fromCache) allCached = false
             } catch (e: NetworkException) { last = e; consecutive++; if (!e.retryable || consecutive >= 2) break }

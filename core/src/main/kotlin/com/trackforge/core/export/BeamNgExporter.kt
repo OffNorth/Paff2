@@ -94,7 +94,7 @@ object BeamNgExporter {
         }
         if (features != null) addScenery(files, root, features, loc, terrain, hm?.minH)
         val missing = buildJsonArray {
-            if (features != null) add("décor : remplacer les volumes data/buildings.obj par les assets du jeu (noms à renseigner dans data/asset_mapping.template.json) ; arbres non générés")
+            if (features != null) add("décor : remplacer les volumes data/buildings.obj par les assets du jeu (noms à renseigner dans data/asset_mapping.template.json) ; arbres et lampadaires : positions seulement (scenery_placements.json), à instancier avec les assets du jeu")
             if (hm == null) add("terrain (.ter) / heightmap") else add("terrain (.ter) : importer data/heightmap_16bit.png dans le World Editor (non fait ici)"); add("materials & textures"); add("spawn point / playable level validation")
             if (ele == null) add("elevation of the track")
         }
@@ -179,11 +179,19 @@ object BeamNgExporter {
         }
         files["$root/data/scenery_placements.json"] = prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("note", "Source OSM. Hauteur 'heightKnown=false' = estimée (6 m), jamais mesurée. Relations multipolygones (grands lacs/forêts, cours intérieures) absentes.")
+            fun pointList(l: List<com.trackforge.core.osm.PointFeature>) = buildJsonArray {
+                for (t in l) add(buildJsonObject {
+                    val x = loc.x(t.pos); val y = loc.y(t.pos)
+                    put("osmNodeId", t.id); put("pos", buildJsonArray { add(x); add(y); add(ground(x, y)) })
+                    put("heightM", t.heightM); put("heightKnown", t.heightKnown)
+                })
+            }
+            put("trees", pointList(f.trees)); put("streetLamps", pointList(f.lamps))
             put("buildings", placements); put("woods", polys(com.trackforge.core.osm.AreaKind.WOOD)); put("water", polys(com.trackforge.core.osm.AreaKind.WATER))
         }).toByteArray(Charsets.UTF_8)
         files["$root/data/asset_mapping.template.json"] = prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("README", "À COMPLÉTER avec les noms réels des assets de TON installation BeamNG (TrackForge n'y a pas accès et ne les devine pas). Servira à remplacer les volumes OBJ par les bâtiments/arbres du jeu.")
-            put("building_shape", JsonNull); put("tree_forest_item", JsonNull); put("road_material", "road_asphalt_2lane (nom non vérifié)")
+            put("building_shape", JsonNull); put("tree_forest_item", JsonNull); put("street_lamp_shape", JsonNull); put("road_material", "road_asphalt_2lane (nom non vérifié)")
         }).toByteArray(Charsets.UTF_8)
     }
 

@@ -11,7 +11,13 @@ class Building(val id: Long, val footprint: List<LatLon>, val heightM: Double, v
 enum class AreaKind { WOOD, WATER }
 class Area(val id: Long, val ring: List<LatLon>, val kind: AreaKind)
 
-class OsmFeatures(val buildings: List<Building>, val areas: List<Area>) {
+/** A mapped tree or street lamp. [heightKnown] false = default height used (nothing tagged). */
+class PointFeature(val id: Long, val pos: LatLon, val heightM: Double, val heightKnown: Boolean)
+
+class OsmFeatures(
+    val buildings: List<Building>, val areas: List<Area>,
+    val trees: List<PointFeature> = emptyList(), val lamps: List<PointFeature> = emptyList(),
+) {
     val knownHeightCount get() = buildings.count { it.heightKnown }
 }
 
@@ -22,6 +28,8 @@ class OsmFeatures(val buildings: List<Building>, val areas: List<Area>) {
 object Features {
     const val DEFAULT_HEIGHT_M = 6.0
     const val LEVEL_HEIGHT_M = 3.0
+    const val DEFAULT_TREE_M = 8.0
+    const val DEFAULT_LAMP_M = 5.0
 
     fun buildQuery(b: BBox, timeoutS: Int = 45): String {
         val bb = "${b.south},${b.west},${b.north},${b.east}"
@@ -30,6 +38,8 @@ object Features {
             "way[\"natural\"~\"^(water|wood)\$\"]($bb);\n" +
             "way[\"landuse\"=\"forest\"]($bb);\n" +
             "way[\"waterway\"=\"riverbank\"]($bb);\n" +
+            "node[\"natural\"=\"tree\"]($bb);\n" +
+            "node[\"highway\"=\"street_lamp\"]($bb);\n" +
             ");\nout geom;"
     }
 
@@ -43,9 +53,20 @@ object Features {
 
     fun parse(json: String, maxBuildings: Int = Int.MAX_VALUE): OsmFeatures {
         val root = Json.parseToJsonElement(json).jsonObject
-        val buildings = ArrayList<Building>(); val areas = ArrayList<Area>()
+        val buildings = ArrayList<Building>(); val areas = ArrayList<Area>(); val trees = ArrayList<PointFeature>(); val lamps = ArrayList<PointFeature>()
         for (el in root["elements"]?.jsonArray ?: return OsmFeatures(emptyList(), emptyList())) {
             val o = el.jsonObject
+            if (o["type"]?.jsonPrimitive?.content == "node") {
+                val id = o["id"]?.jsonPrimitive?.longOrNull ?: continue
+                val lat = o["lat"]?.jsonPrimitive?.doubleOrNull ?: continue; val lon = o["lon"]?.jsonPrimitive?.doubleOrNull ?: continue
+                val tags = o["tags"]?.jsonObject?.mapValues { (it.value as? JsonPrimitive)?.content ?: "" } ?: continue
+                val h = parseLength(tags["height"])
+                when {
+                    tags["natural"] == "tree" -> trees.add(PointFeature(id, LatLon(lat, lon), h?.takeIf { it <= 60 } ?: DEFAULT_TREE_M, h != null && h <= 60))
+                    tags["highway"] == "street_lamp" -> lamps.add(PointFeature(id, LatLon(lat, lon), h?.takeIf { it <= 25 } ?: DEFAULT_LAMP_M, h != null && h <= 25))
+                }
+                continue
+            }
             if (o["type"]?.jsonPrimitive?.content != "way") continue
             val id = o["id"]?.jsonPrimitive?.longOrNull ?: continue
             val tags = o["tags"]?.jsonObject?.mapValues { (it.value as? JsonPrimitive)?.content ?: "" } ?: continue
@@ -70,13 +91,16 @@ object Features {
                 tags["natural"] == "wood" || tags["landuse"] == "forest" -> areas.add(Area(id, open, AreaKind.WOOD))
             }
         }
-        return OsmFeatures(if (buildings.size > maxBuildings) buildings.take(maxBuildings) else buildings, areas)
+        return OsmFeatures(if (buildings.size > maxBuildings) buildings.take(maxBuildings) else buildings, areas, trees, lamps)
     }
 
     fun merge(parts: List<OsmFeatures>): OsmFeatures {
-        val b = LinkedHashMap<Long, Building>(); val a = LinkedHashMap<Long, Area>()
-        parts.forEach { p -> p.buildings.forEach { b.putIfAbsent(it.id, it) }; p.areas.forEach { a.putIfAbsent(it.id, it) } }
-        return OsmFeatures(b.values.toList(), a.values.toList())
+        val b = LinkedHashMap<Long, Building>(); val a = LinkedHashMap<Long, Area>(); val t = LinkedHashMap<Long, PointFeature>(); val l = LinkedHashMap<Long, PointFeature>()
+        parts.forEach { p ->
+            p.buildings.forEach { b.putIfAbsent(it.id, it) }; p.areas.forEach { a.putIfAbsent(it.id, it) }
+            p.trees.forEach { t.putIfAbsent(it.id, it) }; p.lamps.forEach { l.putIfAbsent(it.id, it) }
+        }
+        return OsmFeatures(b.values.toList(), a.values.toList(), t.values.toList(), l.values.toList())
     }
 }
 

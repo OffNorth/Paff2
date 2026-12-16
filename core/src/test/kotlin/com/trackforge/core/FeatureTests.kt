@@ -254,3 +254,48 @@ class BeamSceneryTests {
         assertFalse(BeamNgExporter.export(c).keys.any { it.endsWith("buildings.obj") })
     }
 }
+
+class TreeLampTests {
+    @Test fun parsesNodes() {
+        val json = """{"elements":[
+          {"type":"node","id":1,"lat":45.0,"lon":6.0,"tags":{"natural":"tree","height":"12"}},
+          {"type":"node","id":2,"lat":45.0,"lon":6.001,"tags":{"natural":"tree"}},
+          {"type":"node","id":3,"lat":45.0,"lon":6.002,"tags":{"highway":"street_lamp","height":"7.5 m"}},
+          {"type":"node","id":4,"lat":45.0,"lon":6.003,"tags":{"highway":"street_lamp"}},
+          {"type":"node","id":5,"lat":45.0,"lon":6.004,"tags":{"amenity":"bench"}},
+          {"type":"node","id":6,"lat":45.0,"lon":6.005,"tags":{"natural":"tree","height":"900"}}]}"""
+        val f = com.trackforge.core.osm.Features.parse(json)
+        assertEquals(3, f.trees.size); assertEquals(2, f.lamps.size)
+        assertEquals(12.0, f.trees[0].heightM); assertTrue(f.trees[0].heightKnown)
+        assertEquals(8.0, f.trees[1].heightM); assertFalse(f.trees[1].heightKnown)
+        assertFalse(f.trees[2].heightKnown, "absurd height is not trusted")
+        assertEquals(7.5, f.lamps[0].heightM); assertEquals(5.0, f.lamps[1].heightM)
+        assertEquals(2, com.trackforge.core.osm.Features.merge(listOf(f, f)).lamps.size)
+    }
+
+    @Test fun treesAndLampsRenderAndExport() {
+        val n = 40; val hs = FloatArray(n * n) { 20f + (it / n) * 0.1f }
+        val mesh = TerrainMesh(n, 1500.0, 1500.0, hs, hs.min(), hs.max(), TestNetworks.ORIGIN)
+        val trees = (0 until 40).map { LocalPoint(-300.0 + (it % 8) * 18.0, -100.0 + (it / 8) * 18.0, 9.0 + it % 3, true) }
+        val lamps = (0 until 12).map { LocalPoint(60.0 + it * 22.0, 20.0, 6.0, false) }
+        val cam = Camera3D(25.0, 30.0, 700.0)
+        val plain = SceneRenderer(mesh, emptyList(), false).render(cam, 900f, 700f, 2.0)
+        val rich = SceneRenderer(mesh, emptyList(), false, null, emptyList(), emptyList(), trees, lamps).render(cam, 900f, 700f, 2.0)
+        assertTrue(rich.vertexCount > plain.vertexCount + 40 * 3)
+        val out = System.getenv("TF_RENDER4")
+        if (out != null) {
+            val img = java.awt.image.BufferedImage(900, 700, 1); val g = img.createGraphics(); g.color = java.awt.Color(11, 14, 19); g.fillRect(0, 0, 900, 700)
+            for (t in 0 until rich.vertexCount / 3) { g.color = java.awt.Color(rich.colors[t * 3], true)
+                g.fillPolygon(IntArray(3) { rich.verts[t * 6 + it * 2].toInt() }, IntArray(3) { rich.verts[t * 6 + it * 2 + 1].toInt() }, 3) }
+            javax.imageio.ImageIO.write(img, "png", java.io.File(out))
+        }
+        // export
+        val loc = Geo.Local(TestNetworks.ORIGIN)
+        val f = com.trackforge.core.osm.OsmFeatures(emptyList(), emptyList(),
+            listOf(com.trackforge.core.osm.PointFeature(1, loc.toLatLon(10.0, 10.0), 8.0, false)), listOf(com.trackforge.core.osm.PointFeature(2, loc.toLatLon(20.0, 5.0), 5.0, true)))
+        val pts = (0 until 30).map { loc.toLatLon(cos(it / 30.0 * 6.2832) * 100, sin(it / 30.0 * 6.2832) * 80) }
+        val files = BeamNgExporter.export(Circuit("c", "T", 1, 1, pts, true, "EDITOR"), features = f)
+        val pl = String(files.entries.first { it.key.endsWith("scenery_placements.json") }.value)
+        assertTrue(pl.contains("\"trees\"") && pl.contains("\"streetLamps\"") && pl.contains("osmNodeId"))
+    }
+}
