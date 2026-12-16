@@ -155,3 +155,7 @@ Depuis v0.1.7 : « Simuler 3D » sur chaque circuit candidat du générateur ouv
 ## Back-test (v0.1.10)
 
 `StressTests` (core) : 420 circuits générés (3 tailles de réseau × 7 types × 4 graines) vérifiés un par un (boucle fermée, arcs enchaînés sur routes réelles, sens uniques respectés, pas de tronçon répété, bornes de longueur/rayon, jamais de pont, aucun saut artificiel) ; 400 tracés aléatoires dans l'analyseur (doublons, NaN, altitudes partielles) ; 60 circuits aléatoires exportés puis relus (GPX/KML via parseur XML, GeoJSON, ZIP BeamNG sans chemin dangereux) ; 2000 cas géodésiques. Ce back-test a révélé un vrai bug (tri avec clé aléatoire → crash « Comparison method violates its general contract » du générateur), corrigé. Lint Android : 0 erreur. Non couvert : exécution sur appareil et réseau Overpass réel.
+
+## Serveur Overpass auto-hébergé
+
+Voir `server/README.md` (docker-compose + HTTPS Caddy + script `check.sh`). Non exécuté en environnement de dev : à valider au premier démarrage.

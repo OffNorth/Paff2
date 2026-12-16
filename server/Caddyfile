@@ -1,0 +1,15 @@
+{$DOMAIN} {
+	encode gzip
+	# seul l'endpoint d'interrogation est exposé
+	@api path /api/interpreter /api/status
+	handle @api {
+		reverse_proxy overpass:80 {
+			transport http {
+				response_header_timeout 120s
+			}
+		}
+	}
+	handle {
+		respond "TrackForge Overpass" 200
+	}
+}

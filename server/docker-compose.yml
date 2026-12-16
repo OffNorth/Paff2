@@ -1,0 +1,40 @@
+# Serveur Overpass auto-hébergé pour TrackForge (extrait régional OSM + HTTPS automatique).
+# Usage : cp .env.example .env && éditer .env && docker compose up -d
+services:
+  overpass:
+    image: wiktorn/overpass-api:latest
+    restart: unless-stopped
+    environment:
+      OVERPASS_MODE: init
+      OVERPASS_META: "no"
+      OVERPASS_PLANET_URL: ${OSM_EXTRACT_URL}
+      OVERPASS_DIFF_URL: ${OSM_DIFF_URL}
+      OVERPASS_UPDATE_SLEEP: "3600"
+      OVERPASS_RULES_LOAD: "10"
+      OVERPASS_COMPRESSION: gz
+      OVERPASS_STOP_AFTER_INIT: "false"
+      OVERPASS_ALLOW_DUPLICATE_QUERIES: "yes"
+    volumes:
+      - overpass_db:/db
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 20 'http://localhost/api/interpreter?data=%5Bout%3Ajson%5D%5Btimeout%3A10%5D%3Bnode(1)%3Bout%20ids%3B' >/dev/null || exit 1"]
+      interval: 60s
+      timeout: 30s
+      retries: 5
+      start_period: 3600s   # l'import initial prend de quelques minutes (région) à plusieurs heures (pays)
+    # pas de port publié : seul Caddy y accède
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [overpass]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+
+volumes:
+  overpass_db:
+  caddy_data:
