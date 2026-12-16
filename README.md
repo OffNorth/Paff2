@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.8.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.8.1.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -216,3 +216,8 @@ L'export BeamNG écrit maintenant le décor (OSM ou fictif) dans les formats de 
 - `data/beamng_assets.json` liste les modèles utilisés et leur provenance.
 
 **Important :** TrackForge n'a pas accès aux fichiers du jeu. Les chemins des arbres et du lampadaire sont repris du mod open source BeamNG.Earth et **n'ont pas été vérifiés dans BeamNG ici**. Si un modèle manque dans ta version, modifie `shapeFile` dans `managedItemData.json` (arbres) ou `shapeName` dans `trackforge_scenery/items.level.json` (lampadaires). Le `.dae` des bâtiments a été validé avec un lecteur COLLADA (pycollada), pas dans le jeu. L'archive reste un export intermédiaire (pas de terrain `.ter`).
+
+## v0.8.1 — correctif localisation
+
+- « Position introuvable » : avant, seul le GPS était interrogé, et en intérieur il abandonne souvent au bout d'environ 30 s. Maintenant, l'appli affiche tout de suite la dernière position connue de toutes les sources (GPS, réseau, fused, passive). En parallèle, elle demande une position fraîche au fused (Android 12+), au réseau et au GPS : la première réponse gagne. Le message d'échec n'apparaît que si toutes les sources ont échoué et qu'aucune position n'est connue.
+- Libellés de la barre du bas raccourcis (« Générer », « Circuits ») pour ne plus être coupés.

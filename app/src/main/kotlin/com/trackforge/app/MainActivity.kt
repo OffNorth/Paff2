@@ -82,7 +82,8 @@ fun App(vm: AppViewModel) {
                     Tab.LIBRARY to Icons.Default.Flag, Tab.SETTINGS to Icons.Default.Settings)
                 items.forEach { (t, icon) ->
                     NavigationBarItem(selected = vm.tab == t, onClick = { vm.selectTab(t) }, icon = { Icon(icon, t.label) },
-                        label = { Text(if (t == Tab.LIBRARY) "Mes circuits" else t.label, maxLines = 1) },
+                        label = { Text(when (t) { Tab.LIBRARY -> "Circuits"; Tab.GENERATOR -> "Générer"; else -> t.label }, maxLines = 1, softWrap = false,
+                            style = MaterialTheme.typography.labelSmall) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = androidx.compose.ui.graphics.Color.Black, indicatorColor = Orange))
                 }
             }

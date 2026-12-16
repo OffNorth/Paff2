@@ -159,16 +159,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @SuppressLint("MissingPermission")
+    private var locating = false
+
+    /**
+     * Location without Google services: freshest last-known fix from every provider first (instant), then a current fix
+     * asked in parallel from fused (Android 12+), network and GPS — the first answer wins. GPS alone can time out indoors.
+     * A provider refused for lack of fine permission (user chose "approximate") is skipped instead of failing.
+     */
+    @android.annotation.SuppressLint("MissingPermission")   // permission asked by ExplorerScreen; SecurityException caught per provider
     fun locate(ctx: Context) {
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
-        if (provider == null) { toast("Localisation désactivée sur l'appareil"); return }
-        lm.getLastKnownLocation(provider)?.let { applyLocation(it.latitude, it.longitude) }
-        val consumer = androidx.core.util.Consumer<android.location.Location?> { loc ->
-            if (loc != null) applyLocation(loc.latitude, loc.longitude) else if (myPos == null) toast("Position introuvable")
+        val all = buildList {
+            if (android.os.Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER); add(LocationManager.GPS_PROVIDER); add(LocationManager.PASSIVE_PROVIDER)
         }
-        val cancel: android.os.CancellationSignal? = null
-        LocationManagerCompat.getCurrentLocation(lm, provider, cancel, ContextCompat.getMainExecutor(ctx), consumer)
+        val enabled = all.filter { p -> runCatching { lm.allProviders.contains(p) && lm.isProviderEnabled(p) }.getOrDefault(false) }
+        if (enabled.isEmpty() || !LocationManagerCompat.isLocationEnabled(lm)) { toast("Localisation désactivée sur l'appareil : active-la dans les réglages rapides"); return }
+        val last = enabled.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time }
+        val recent = last != null && System.currentTimeMillis() - last.time < 10 * 60_000
+        if (last != null) applyLocation(last.latitude, last.longitude)
+        if (locating) return
+        val live = enabled.filter { it != LocationManager.PASSIVE_PROVIDER }
+        if (live.isEmpty()) { if (last == null) toast("Position introuvable"); return }
+        locating = true
+        if (!recent) toast("Recherche de la position…")
+        var done = false; var pending = live.size
+        val cancel = androidx.core.os.CancellationSignal()
+        for (p in live) {
+            val ok = runCatching {
+                LocationManagerCompat.getCurrentLocation(lm, p, cancel, ContextCompat.getMainExecutor(ctx), androidx.core.util.Consumer<android.location.Location?> { loc ->
+                    pending--
+                    if (loc != null && !done) { done = true; locating = false; cancel.cancel(); applyLocation(loc.latitude, loc.longitude) }
+                    else if (pending == 0 && !done) {
+                        locating = false
+                        if (last == null) toast("Position introuvable : sors à découvert ou active le Wi-Fi, puis réessaie")
+                    }
+                })
+            }.isSuccess
+            if (!ok) pending--
+        }
+        if (pending == 0 && !done) { locating = false; if (last == null) toast("Position introuvable") }
     }
 
     private fun applyLocation(lat: Double, lon: Double) {
