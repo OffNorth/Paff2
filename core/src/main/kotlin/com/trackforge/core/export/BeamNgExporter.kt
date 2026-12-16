@@ -9,6 +9,8 @@ import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * BeamNG.drive **intermediate** export.
@@ -26,9 +28,11 @@ object BeamNgExporter {
 
     /** [terrain] (real elevation data) adds a 16-bit heightmap covering exactly the exported terrain box. */
     fun export(
-        c: Circuit, terrain: com.trackforge.core.terrain.HeightField? = null, heightmapSize: Int = 1024,
+        c: Circuit, terrain: com.trackforge.core.terrain.HeightField? = null,
+        /** Terrain grid size (power of two). 0 = automatic: ≤ 2 m between samples, 256…2048. */
+        heightmapSize: Int = 0,
         features: com.trackforge.core.osm.OsmFeatures? = null,
-        /** When OSM gives no scenery (or none was fetched), add a clearly labelled FICTIONAL set (stands, trees, lamps, houses). */
+        /** For each scenery kind OSM doesn't provide (buildings, trees, lamps), add a clearly labelled FICTIONAL one. */
         fakeSceneryIfMissing: Boolean = false,
         /** Smooth the road for a game spline (constrained to stay within the carriageway). */
         smoothRoad: Boolean = true,
@@ -46,116 +50,197 @@ object BeamNgExporter {
         val zs = pts.indices.map { i -> if (ele != null) ele[i] - zMin else 0.0 }
         fun n(d: Double) = String.format(Locale.US, "%.3f", d)
         val margin = 300.0
-        val tb = BBox.around(origin, maxOf(bbox.widthMeters, bbox.heightMeters) / 2 + margin)
-        val hm = terrain?.let { com.trackforge.core.terrain.Heightmap.render(it, tb, heightmapSize) }
-        // road altitude: the circuit's own elevations, else the real terrain under the road (relative to the heightmap minimum), else none
-        val zSource = when {
-            ele != null -> "track"
-            hm != null && terrain != null -> "terrain"
-            else -> null
-        }
+        val side = maxOf(bbox.widthMeters, bbox.heightMeters) + 2 * margin
+        val tb = BBox.around(origin, side / 2)
+        val gridSize = if (heightmapSize > 0) heightmapSize else TerrainGrid.sizeFor(side)
+        val hm = terrain?.let { com.trackforge.core.terrain.Heightmap.render(it, tb, gridSize, squareM = side) }
+        val grid = hm?.let { TerrainGrid.from(it) }
+        // Road altitude. With a terrain, ALWAYS the terrain under the road, so road, ground, buildings and trees share one datum
+        // (the circuit's own elevations may come from another source and disagree by metres). Else the circuit's elevations, else none.
+        val zSource = when { grid != null -> "terrain"; ele != null -> "track"; else -> null }
         val roadZ: List<Double>? = when (zSource) {
+            "terrain" -> xs.indices.map { grid!!.sample(xs[it], ys[it]) }
             "track" -> zs
-            "terrain" -> pts.map { (terrain!!.sample(it.lat, it.lon) ?: hm!!.minH) - hm!!.minH }
             else -> null
         }
         val sm = if (smoothRoad) RoadSmoother.smooth(xs, ys, roadZ, c.closed, maxDeviationM = minOf(width / 2, 3.0)) else null
         val rx = sm?.xs?.toList() ?: xs; val ry = sm?.ys?.toList() ?: ys
         val rz = sm?.zs?.toList() ?: roadZ ?: List(rx.size) { 0.0 }
+        val carved = grid?.carveRoad(rx.toDoubleArray(), ry.toDoubleArray(), rz.toDoubleArray(), width / 2)
+        val ground: (Double, Double) -> Double = { x, y -> grid?.sample(x, y) ?: 0.0 }
 
         val files = LinkedHashMap<String, ByteArray>()
         val root = "${id}_beamng"
         fun addFile(path: String, text: String) { files["$root/$path"] = text.toByteArray(Charsets.UTF_8) }
+        fun line(o: JsonObject) = compactJson.encodeToString(JsonObject.serializer(), o) + "\n"
+        fun arr(vararg v: Double) = buildJsonArray { v.forEach { add(it) } }
 
         addFile("data/centerline_local.csv", buildString {
             append("index,x_east_m,y_north_m,z_up_m,width_m\n")
-            pts.indices.forEach { append("$it,${n(xs[it])},${n(ys[it])},${n(zs[it])},${n(width)}\n") }
+            pts.indices.forEach { append("$it,${n(xs[it])},${n(ys[it])},${n(roadZ?.get(it) ?: 0.0)},${n(width)}\n") }
         })
         addFile("data/centerline.geojson", GeoJsonExporter.export(c))
         if (sm != null) addFile("data/centerline_smooth_local.csv", buildString {
             append("index,x_east_m,y_north_m,z_up_m,width_m\n")
             rx.indices.forEach { append("$it,${n(rx[it])},${n(ry[it])},${n(rz[it])},${n(width)}\n") }
         })
-        addFile("data/road_mesh.obj", roadMeshObj(rx, ry, rz, width, c.name))
+        addFile("data/road_mesh.obj", roadMeshObj(rx, ry, rz.map { it + 0.03 }, width, c.name))
         val nodes = buildJsonArray { rx.indices.forEach { i -> add(buildJsonArray { add(rx[i]); add(ry[i]); add(rz[i]); add(width) }) } }
-        val road = buildJsonObject {
+        addFile("levels/$id/main/MissionGroup/trackforge_roads/items.level.json", line(buildJsonObject {
             put("name", "trackforge_${slug(c.name)}")
             put("internalName", "trackforge_road")
             put("class", "DecalRoad")
             put("persistentId", UUID.nameUUIDFromBytes(c.id.toByteArray()).toString())
             put("__parent", "trackforge_roads")
-            put("position", buildJsonArray { add(rx[0]); add(ry[0]); add(rz[0]) })
+            put("position", arr(rx[0], ry[0], rz[0]))
             put("material", "road_asphalt_2lane")
             put("improvedSpline", true)
             put("overObjects", true)
             put("drivability", 1.0)
             put("nodes", nodes)
-        }
-        addFile("levels/$id/main/MissionGroup/trackforge_roads/items.level.json", compactJson.encodeToString(JsonObject.serializer(), road) + "\n")
-        addFile("levels/$id/info.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("title", c.name)
-            put("description", "Généré par TrackForge (export intermédiaire). Terrain non généré.")
-            put("authors", "TrackForge")
-            put("size", buildJsonArray { add(2048); add(2048) })
         }))
         addFile("data/terrain_request.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("note", "Bounding box (WGS84) à télécharger auprès d'un MNT (SRTM, IGN RGE ALTI, Copernicus GLO-30…) pour fabriquer le heightmap.")
+            put("note", "Emprise (WGS84) du terrain du niveau. Pour un relief plus fin que celui fourni, télécharger un MNT (IGN RGE ALTI, Copernicus GLO-30…) sur cette zone.")
             put("south", tb.south); put("west", tb.west); put("north", tb.north); put("east", tb.east)
             put("origin", buildJsonObject { put("lat", origin.lat); put("lon", origin.lon) })
-            put("terrainSizeMeters", Math.ceil(maxOf(tb.widthMeters, tb.heightMeters)))
+            put("terrainSizeMeters", side)
         }))
-        if (hm != null) {
-            files["$root/data/heightmap_16bit.png"] = hm.png
+
+        // ---------------- terrain: real .ter + TerrainBlock + terrain material
+        val maxH = grid?.maxHeight()
+        if (grid != null && hm != null && maxH != null) {
+            files["$root/levels/$id/theTerrain.ter"] = grid.ter(listOf("tf_grass"), maxH)
+            files["$root/data/heightmap_16bit.png"] = grid.png(maxH)
+            files["$root/levels/$id/art/terrains/tf_grass_b.png"] = grassTexture(512)
+            addFile("levels/$id/theTerrain.terrain.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+                put("version", 9); put("datafile", "/levels/$id/theTerrain.ter"); put("size", grid.size)
+                put("heightMapSize", grid.size * grid.size); put("heightMapItemSize", 2)
+                put("layerMapSize", grid.size * grid.size); put("layerMapItemSize", 1)
+                put("materials", buildJsonArray { add("tf_grass") })
+            }))
+            addFile("levels/$id/art/terrains/main.materials.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+                put("tf_TerrainMaterialTextureSet", buildJsonObject {
+                    put("name", "tf_TerrainMaterialTextureSet"); put("class", "TerrainMaterialTextureSet")
+                    put("baseTexSize", buildJsonArray { add(512); add(512) }); put("detailTexSize", buildJsonArray { add(512); add(512) }); put("macroTexSize", buildJsonArray { add(512); add(512) })
+                })
+                put("tf_grass", buildJsonObject {
+                    put("name", "tf_grass"); put("internalName", "tf_grass"); put("class", "TerrainMaterial")
+                    put("groundmodelName", "GRASS"); put("baseColorBaseTex", "/levels/$id/art/terrains/tf_grass_b.png")
+                    put("macroDistances", buildJsonArray { listOf(0, 10, 100, 3000).forEach { add(it) } })
+                    put("detailDistances", buildJsonArray { listOf(0, 0, 30, 60).forEach { add(it) } })
+                })
+            }) + "\n")
             addFile("data/heightmap.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-                put("file", "heightmap_16bit.png"); put("sizePx", hm.size); put("bitDepth", 16)
-                put("minHeightM", hm.minH); put("maxHeightM", hm.maxH); put("heightScaleM", hm.heightScale)
-                put("metersPerPixel", hm.metersPerPixel); put("sourceResolutionMetersPerPixel", hm.sourceMetersPerPixel)
+                put("file", "heightmap_16bit.png"); put("sizePx", grid.size); put("bitDepth", 16); put("rowZero", "nord")
+                put("squareSizeM", grid.spacing); put("terrainSideM", grid.sideM); put("maxHeightM", maxH)
+                put("baseAltitudeM", hm.minH); put("sourceResolutionMetersPerPixel", hm.sourceMetersPerPixel)
+                put("terrainPosition", arr(grid.x0, grid.y0, 0.0))
+                put("roadCarveMaxChangeM", carved ?: 0.0)
                 put("south", tb.south); put("west", tb.west); put("north", tb.north); put("east", tb.east)
-                put("rowZero", "nord"); put("source", "Terrarium (SRTM/…) — lissé, sans ponts ni remblais")
-                put("note", "Hauteur = minHeightM + valeur/65535 × heightScaleM. Résolution réelle des données = sourceResolutionMetersPerPixel ; le ré-échantillonnage ne crée pas de détail.")
+                put("source", "Terrarium (SRTM/…) — lissé, sans ponts ni remblais ; terrain mis à la hauteur de la route lissée sous la chaussée, raccordé sur 12 m")
+                put("note", "Altitude réelle = baseAltitudeM + valeur/65536 × maxHeightM (convention BeamNG). Déjà utilisé par levels/$id/theTerrain.ter ; à importer seulement si tu refais le terrain à la main (squareSize = squareSizeM, position = terrainPosition).")
             }))
         }
-        val osmHas = features != null && (features.buildings.isNotEmpty() || features.areas.isNotEmpty() || features.trees.isNotEmpty() || features.lamps.isNotEmpty())
-        val fake = if (!osmHas && fakeSceneryIfMissing)
+
+        // ---------------- scenery: OSM first; per kind, fictional fallback if asked
+        val osmB = features?.buildings.orEmpty(); val osmT = features?.trees.orEmpty(); val osmL = features?.lamps.orEmpty()
+        val woods = features?.areas.orEmpty().filter { it.kind == com.trackforge.core.osm.AreaKind.WOOD }
+        val roadIdx = FakeScenery.SegIndex(rx.toDoubleArray(), ry.toDoubleArray())
+        val woodTrees = FakeScenery.fillWoods(woods, loc, roadIdx, width / 2, c.id.hashCode().toLong(), osmB)
+        val fake = if (fakeSceneryIfMissing && (osmB.isEmpty() || (osmT.isEmpty() && woodTrees.isEmpty()) || osmL.isEmpty()))
             FakeScenery.generate(rx.toDoubleArray(), ry.toDoubleArray(), c.closed, width, loc, c.id.hashCode().toLong()) else null
-        val sceneryLabel = when {
-            osmHas -> "OSM"
-            fake != null -> "FICTIF (généré par TrackForge, ne représente pas le lieu réel)"
-            else -> "aucun"
+        val bSrc = when { osmB.isNotEmpty() -> "OSM"; fake != null && fake.features.buildings.isNotEmpty() -> "FICTIF"; else -> "aucun" }
+        val tSrc = when {
+            osmT.isNotEmpty() && woodTrees.isNotEmpty() -> "OSM (arbres cartographiés + bois OSM remplis d'arbres à positions générées)"
+            osmT.isNotEmpty() -> "OSM"; woodTrees.isNotEmpty() -> "bois OSM remplis d'arbres (positions générées dans les vrais bois)"
+            fake != null -> "FICTIF"; else -> "aucun"
         }
-        val sceneryFeatures = if (osmHas) features!! else fake?.features
-        if (sceneryFeatures != null) addScenery(files, root, sceneryFeatures, loc, terrain, hm?.minH, fake = !osmHas)
-        val groundFn: (Double, Double) -> Double = { x, y -> val ll = loc.toLatLon(x, y); terrain?.sample(ll.lat, ll.lon)?.let { it - (hm?.minH ?: 0.0) } ?: 0.0 }
-        val lvl = sceneryFeatures?.let { BeamNgLevelScenery.write(files, root, id, it, loc, groundFn, c.id.hashCode().toLong(), fake = !osmHas) }
+        val lSrc = when { osmL.isNotEmpty() -> "OSM"; fake != null -> "FICTIF"; else -> "aucun" }
+        val bldgs = if (bSrc == "OSM") osmB else if (bSrc == "FICTIF") fake!!.features.buildings else emptyList()
+        val trees = (osmT + woodTrees).ifEmpty {
+            fake?.features?.trees.orEmpty().filter { t -> val x = loc.x(t.pos); val y = loc.y(t.pos); osmB.none { b -> FakeScenery.inside(b, loc, x, y, 3.0) } }
+        }
+        val lamps = osmL.ifEmpty { fake?.features?.lamps.orEmpty() }
+        val scenery = com.trackforge.core.osm.OsmFeatures(bldgs, features?.areas.orEmpty(), trees, lamps)
+        val anyScenery = bldgs.isNotEmpty() || trees.isNotEmpty() || lamps.isNotEmpty() || scenery.areas.isNotEmpty()
+        val allFake = anyScenery && listOf(bSrc, lSrc).all { it != "OSM" } && osmT.isEmpty() && woodTrees.isEmpty() && features?.areas.isNullOrEmpty()
+        val sceneryLabel = buildJsonObject { put("buildings", bSrc); put("trees", tSrc); put("streetLamps", lSrc) }
+        if (anyScenery) addScenery(files, root, scenery, loc, ground, if (allFake) "FICTIF" else if (fake != null) "MIXTE" else "OSM")
+        val lvl = if (anyScenery) BeamNgLevelScenery.write(files, root, id, scenery, loc, ground, c.id.hashCode().toLong(), fake = bSrc == "FICTIF") else null
+
+        // ---------------- level structure
         fun simGroup(name: String, parent: String?) = buildJsonObject { put("class", "SimGroup"); put("name", name); if (parent != null) put("__parent", parent) }
-        addFile("levels/$id/main/items.level.json", compactJson.encodeToString(JsonObject.serializer(), simGroup("MissionGroup", null)) + "\n")
+        val h0 = hypot(rx[1] - rx[0], ry[1] - ry[0]).takeIf { it > 1e-9 } ?: 1.0
+        val fdx = (rx[1] - rx[0]) / h0; val fdy = (ry[1] - ry[0]) / h0
+        addFile("levels/$id/main/items.level.json", line(simGroup("MissionGroup", null)))
         addFile("levels/$id/main/MissionGroup/items.level.json", buildString {
-            append(compactJson.encodeToString(JsonObject.serializer(), simGroup("trackforge_roads", "MissionGroup"))).append("\n")
-            if (lvl != null && lvl.sceneryItems.isNotEmpty()) append(compactJson.encodeToString(JsonObject.serializer(), simGroup("trackforge_scenery", "MissionGroup"))).append("\n")
-            lvl?.forestObject?.let { append(compactJson.encodeToString(JsonObject.serializer(), it)).append("\n") }
+            for (g in listOf("PlayerDropPoints", "Sky", "trackforge_roads")) append(line(simGroup(g, "MissionGroup")))
+            if (lvl != null && lvl.sceneryItems.isNotEmpty()) append(line(simGroup("trackforge_scenery", "MissionGroup")))
+            lvl?.forestObject?.let { append(line(it)) }
+            if (grid != null && maxH != null) append(line(buildJsonObject {
+                put("class", "TerrainBlock"); put("name", "theTerrain"); put("__parent", "MissionGroup")
+                put("terrainFile", "/levels/$id/theTerrain.ter"); put("materialTextureSet", "tf_TerrainMaterialTextureSet")
+                put("squareSize", grid.spacing); put("maxHeight", maxH); put("screenError", 16); put("castShadows", true)
+                put("position", arr(grid.x0, grid.y0, 0.0))
+            }))
+        })
+        addFile("levels/$id/main/MissionGroup/PlayerDropPoints/items.level.json", line(buildJsonObject {
+            put("name", "spawn_default"); put("class", "SpawnSphere"); put("__parent", "PlayerDropPoints")
+            put("position", arr(rx[0] + fdx * 10, ry[0] + fdy * 10, ground(rx[0] + fdx * 10, ry[0] + fdy * 10).let { if (grid != null) it else rz[0] } + 0.5))
+            // facing along the road: Torque forward is +Y, so the matrix maps (0,1,0) to the road direction
+            put("rotationMatrix", arr(fdy, fdx, 0.0, -fdx, fdy, 0.0, 0.0, 0.0, 1.0))
+            put("dataBlock", "SpawnSphereMarker"); put("radius", 5); put("enabled", "1")
+        }))
+        addFile("levels/$id/main/MissionGroup/Sky/items.level.json", buildString {
+            append(line(buildJsonObject {
+                put("name", "theLevelInfo"); put("class", "LevelInfo"); put("__parent", "Sky")
+                put("canvasClearColor", buildJsonArray { add(1); add(1); add(1); add(255) }); put("fogDensity", 4e-05)
+                put("globalEnviromentMap", "BNG_Sky_01_cubemap"); put("gravity", -9.81); put("nearClip", 0.1); put("visibleDistance", 8000)
+            }))
+            append(line(buildJsonObject {
+                put("name", "sunsky"); put("class", "ScatterSky"); put("__parent", "Sky"); put("position", arr(0.0, 0.0, 100.0))
+                put("azimuth", 57.3); put("elevation", 50); put("skyBrightness", 40); put("flareType", "BNG_Sunflare_3"); put("flareScale", 5)
+            }))
+            append(line(buildJsonObject {
+                put("name", "tod"); put("class", "TimeOfDay"); put("__parent", "Sky"); put("position", arr(0.0, 0.0, 100.0))
+                put("axisTilt", 10); put("play", false); put("dayLength", 86400); put("startTime", 0.1); put("time", 0.1)
+                put("latitude", origin.lat); put("longitude", origin.lon)
+            }))
         })
         if (lvl != null && lvl.sceneryItems.isNotEmpty()) addFile("levels/$id/main/MissionGroup/trackforge_scenery/items.level.json", lvl.sceneryItems)
+        addFile("levels/$id/info.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("title", c.name)
+            put("description", "Généré par TrackForge depuis OpenStreetMap" + (if (grid != null) " et un relief réel" else "") + ". Niveau expérimental, non testé dans le jeu par TrackForge.")
+            put("authors", "TrackForge")
+            put("size", buildJsonArray { add(side.roundToInt()); add(side.roundToInt()) })
+            put("defaultSpawnPointName", "spawn_default")
+            put("spawnPoints", buildJsonArray { add(buildJsonObject { put("objectname", "spawn_default"); put("translationId", "Départ du circuit") }) })
+        }))
         if (lvl != null) addFile("data/beamng_assets.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("warning", BeamNgAssets.SOURCE + " Si un modèle manque dans ta version du jeu : modifier shapeFile dans levels/$id/art/forest/managedItemData.json (arbres) ou shapeName dans main/MissionGroup/trackforge_scenery/items.level.json (lampadaires).")
             put("trees", buildJsonArray { BeamNgAssets.TREES.filter { it.name in lvl.typesUsed }.forEach { t -> add(buildJsonObject { put("forestItem", t.name); put("shapeFile", t.path); put("refHeightM", t.heightM) }) } })
             put("streetLamp", BeamNgAssets.LAMP.path)
             put("buildings", "Pas de bâtiment générique de base identifié de façon fiable : modèle COLLADA généré par TrackForge (art/shapes/trackforge/buildings.dae, toits plats, matériaux tf_wall / tf_roof)")
             put("counts", buildJsonObject { put("trees", lvl.treeCount); put("streetLamps", lvl.lampCount); put("buildings", lvl.buildingCount) })
+            put("sources", sceneryLabel)
         }))
         val missing = buildJsonArray {
-            if (osmHas || fake != null) add("décor : arbres (Forest) et lampadaires (TSStatic) utilisent des modèles de base BeamNG dont les chemins n'ont pas été vérifiés dans le jeu (voir data/beamng_assets.json) ; bâtiments = modèle .dae généré, toits plats")
-            if (hm == null) add("terrain (.ter) / heightmap") else add("terrain (.ter) : importer data/heightmap_16bit.png dans le World Editor (non fait ici)"); add("materials & textures"); add("spawn point / playable level validation")
-            if (ele == null) add("elevation of the track")
+            add("validation en jeu : rien n'a été chargé dans BeamNG par TrackForge")
+            if (grid == null) add("terrain : aucun relief téléchargé — utiliser « inclure relief » dans l'appli (sinon pas de sol)")
+            else add("terrain .ter : format documenté, mais ordre des lignes et codage des noms de matériaux supposés (Torque3D) — si le sol est faux, importer data/heightmap_16bit.png dans le World Editor")
+            if (anyScenery) add("décor : arbres (Forest) et lampadaires (TSStatic) = modèles de base BeamNG dont les chemins n'ont pas été vérifiés dans le jeu (voir data/beamng_assets.json) ; bâtiments = modèle .dae généré, toits plats")
+            add("textures : sol en couleur unie (herbe), pas de textures de détail")
+            if (zSource == null) add("altitude de la route")
         }
         addFile("manifest.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("status", "INTERMEDIATE_EXPORT_NOT_A_PLAYABLE_MAP")
+            put("status", if (grid != null) "EXPERIMENTAL_LEVEL_UNTESTED_IN_GAME" else "INTERMEDIATE_EXPORT_NOT_A_PLAYABLE_MAP")
             put("generator", "TrackForge")
             put("circuit", c.name); put("closed", c.closed); put("lengthM", c.lengthM)
             put("localFrame", "x=east, y=north, z=up (metres), origin = bbox centre")
             put("origin", buildJsonObject { put("lat", origin.lat); put("lon", origin.lon) })
             put("elevation", when (zSource) {
-                "track" -> "from export (z relative to lowest point)"
-                "terrain" -> "sampled from the real terrain heightmap under the road (z relative to heightmap minHeightM)"
+                "terrain" -> "road on the real terrain (z relative to baseAltitudeM of data/heightmap.json), smoothed; terrain laid to the road under the carriageway"
+                "track" -> "from export (z relative to lowest point); no terrain"
                 else -> "UNAVAILABLE: z=0 everywhere, not invented"
             })
             put("scenery", sceneryLabel)
@@ -169,35 +254,32 @@ object BeamNgExporter {
             put("missingForPlayableMap", missing)
         }))
         addFile("README_BEAMNG.txt", """
-            TrackForge - export BeamNG.drive INTERMEDIAIRE
-            ===============================================
+            TrackForge - niveau BeamNG.drive EXPERIMENTAL
+            =============================================
             Circuit : ${c.name}
 
-            Ce n'est PAS une map jouable. Contenu :
-              data/centerline_local.csv     axe de piste brut OSM en mètres (x=est, y=nord, z=haut) + largeur
-              data/centerline_smooth_local.csv  axe LISSÉ (points tous les ~5 m, sans angles vifs) : c'est lui qui sert au DecalRoad
-              data/road_mesh.obj            ruban de route lissé (largeur réelle du réglage) à importer comme mesh si besoin
-              data/centerline.geojson       géométrie complète (WGS84) avec métadonnées
-              data/terrain_request.json     emprise à télécharger dans un MNT pour fabriquer le heightmap
-              data/buildings.obj            (si présent) bâtiments extrudés + scenery_placements.json (positions, hauteurs, bois, eau)
-                                            Décor : $sceneryLabel
-              data/heightmap_16bit.png      (si présent) heightmap 16 bits réel + data/heightmap.json (échelle, emprise)
-              levels/$id/                   squelette de niveau : info.json + DecalRoad (items.level.json)
-                                            + décor : forêt (art/forest/managedItemData.json, forest/*.forest4.json) avec des arbres
-                                              de base du jeu, lampadaires TSStatic, bâtiments en .dae (art/shapes/trackforge/)
-              data/beamng_assets.json       modèles BeamNG utilisés et leur provenance (chemins NON vérifiés dans le jeu)
-              manifest.json                 état de l'export et éléments manquants
+            ${if (grid != null) "Niveau complet généré (terrain, route, décor, ciel, point de départ), JAMAIS testé dans le jeu par TrackForge." else "Pas de relief téléchargé : pas de terrain, donc pas jouable. Dans l'appli : Exporter > « inclure relief + bâtiments », puis réexporter."}
 
-            Non généré : terrain (.ter), matériaux, point d'apparition, validation en jeu.
-            Le format du DecalRoad suit la structure des items.level.json de BeamNG mais n'a pas été
-            chargé dans le jeu par TrackForge : vérifiez-le dans le World Editor.
+            INSTALLATION (Windows) :
+              1. Copier le dossier levels/ de cette archive dans le dossier utilisateur de BeamNG :
+                 %LOCALAPPDATA%\BeamNG.drive\<version>\levels\   (ou dans un mod : mods/unpacked/trackforge/levels/)
+                 => on doit obtenir ...\levels\$id\info.json
+              2. Lancer BeamNG > Freeroam > choisir « ${c.name} ».
+              3. Si le sol est absent ou faux : World Editor > Terrain > importer data/heightmap_16bit.png
+                 (squareSize, maxHeight et position dans data/heightmap.json).
 
-            Procédure suggérée :
-              1. Télécharger le MNT sur l'emprise de data/terrain_request.json.
-              2. Créer un nouveau niveau dans le World Editor (heightmap 16 bits importé).
-              3. Copier levels/$id/ dans le dossier de mods/levels de BeamNG, ouvrir le niveau.
-              4. Recaler le DecalRoad sur le terrain (z du CSV est relatif) ou le reconstruire avec Road Architect
-                 à partir de data/centerline_local.csv.
+            Contenu :
+              levels/$id/theTerrain.ter       terrain (${grid?.size ?: 0}×${grid?.size ?: 0}, ${grid?.spacing?.let { n(it) } ?: "-"} m entre points), herbe unie
+              levels/$id/main/...             route (DecalRoad lissée), décor, ciel, point de départ (spawn_default)
+              levels/$id/art/forest/          arbres = modèles de base du jeu (chemins non vérifiés, voir data/beamng_assets.json)
+              levels/$id/art/shapes/trackforge/  bâtiments en .dae générés (toits plats)
+              data/centerline_smooth_local.csv  axe lissé ; data/road_mesh.obj ruban de route ; data/centerline_local.csv axe OSM brut
+              data/heightmap_16bit.png        le même relief en image (avec la route intégrée)
+              data/buildings.obj, data/scenery_placements.json  décor en formats ouverts
+              manifest.json                   sources (OSM / FICTIF), lissage, points non vérifiés
+
+            Décor : bâtiments ${bSrc}, arbres ${tSrc}, lampadaires ${lSrc}.
+            FICTIF = inventé par TrackForge, ne représente pas le lieu réel.
         """.trimIndent() + "\n")
         return files
     }
@@ -209,14 +291,11 @@ object BeamNgExporter {
      */
     private fun addScenery(
         files: MutableMap<String, ByteArray>, root: String, f: com.trackforge.core.osm.OsmFeatures, loc: Geo.Local,
-        terrain: com.trackforge.core.terrain.HeightField?, hmMin: Double?, fake: Boolean,
+        ground: (Double, Double) -> Double, source: String,
     ) {
-        val idKey = if (fake) "fakeId" else "osmWayId"; val nodeKey = if (fake) "fakeId" else "osmNodeId"
+        val fake = source == "FICTIF"
+        fun idKey(id: Long, osm: String) = if (id < 0) "fakeId" else osm
         fun fmt(d: Double) = String.format(Locale.US, "%.3f", d)
-        fun ground(x: Double, y: Double): Double {
-            val ll = loc.toLatLon(x, y)
-            return (terrain?.sample(ll.lat, ll.lon) ?: return 0.0) - (hmMin ?: 0.0)
-        }
         val obj = StringBuilder(if (fake) "# TrackForge — DÉCOR FICTIF (aucun bâtiment OSM ici) : volumes générés, ne représentent pas le lieu réel\n" else "").append("# TrackForge — volumes de bâtiments extrudés (mètres locaux : x=est, y=nord, z=haut)\n# Toits plats ; hauteurs estimées signalées dans placements.json\n")
         var vBase = 1
         val placements = buildJsonArray {
@@ -233,7 +312,7 @@ object BeamNgExporter {
                 for (t in com.trackforge.core.osm.Poly.triangulate(ring)) obj.append("f ${vBase + m + t[0]} ${vBase + m + t[1]} ${vBase + m + t[2]}\n")
                 vBase += 2 * m
                 add(buildJsonObject {
-                    put(idKey, b.id); put("kind", b.kind)
+                    put(idKey(b.id, "osmWayId"), b.id); put("kind", b.kind)
                     put("centroid", buildJsonArray { add(ring.map { it.first }.average()); add(ring.map { it.second }.average()); add(gz.average()) })
                     put("heightM", b.heightM); put("heightKnown", b.heightKnown)
                     put("footprint", buildJsonArray { ring.forEach { add(buildJsonArray { add(it.first); add(it.second) }) } })
@@ -245,13 +324,13 @@ object BeamNgExporter {
             f.areas.filter { it.kind == kind }.forEach { a -> add(buildJsonArray { a.ring.forEach { add(buildJsonArray { add(loc.x(it)); add(loc.y(it)) }) } }) }
         }
         files["$root/data/scenery_placements.json"] = prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("source", if (fake) "FICTIF" else "OSM")
-            if (fake) put("warning", "Décor FICTIF généré par TrackForge parce qu'OSM ne fournit aucun décor ici : stands, tribune, maisons, arbres et lampadaires sont inventés, placés hors de la route. Ne représente pas le lieu réel.")
+            put("source", source)
+            if (source != "OSM") put("warning", "Les éléments à identifiant négatif (fakeId) sont générés par TrackForge : décor FICTIF (stands, tribune, maisons, arbres, lampadaires inventés hors de la route) ou arbres placés dans les vrais bois OSM. Ils ne correspondent à aucun objet réel.")
             put("note", "Source OSM. Hauteur 'heightKnown=false' = estimée (6 m), jamais mesurée. Relations multipolygones (grands lacs/forêts, cours intérieures) absentes.")
             fun pointList(l: List<com.trackforge.core.osm.PointFeature>) = buildJsonArray {
                 for (t in l) add(buildJsonObject {
                     val x = loc.x(t.pos); val y = loc.y(t.pos)
-                    put(nodeKey, t.id); put("pos", buildJsonArray { add(x); add(y); add(ground(x, y)) })
+                    put(idKey(t.id, "osmNodeId"), t.id); put("pos", buildJsonArray { add(x); add(y); add(ground(x, y)) })
                     put("heightM", t.heightM); put("heightKnown", t.heightKnown)
                 })
             }
@@ -273,6 +352,17 @@ object BeamNgExporter {
         }
         for (i in 0 until n - 1) { val l0 = 2 * i + 1; sb.append("f $l0 ${l0 + 1} ${l0 + 3} ${l0 + 2}\n") }
         return sb.toString()
+    }
+
+    /** Plain grass base colour with a little noise (512 px, power of two as BeamNG requires). */
+    private fun grassTexture(size: Int): ByteArray {
+        val rnd = java.util.Random(7)
+        val px = IntArray(size * size) {
+            val k = rnd.nextInt(21) - 10
+            val r = (78 + k).coerceIn(0, 255); val g = (104 + k).coerceIn(0, 255); val b = (52 + k / 2).coerceIn(0, 255)
+            (r shl 16) or (g shl 8) or b
+        }
+        return PngWriter.rgb8(size, size, px)
     }
 
     fun zip(files: Map<String, ByteArray>): ByteArray {

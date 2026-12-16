@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.8.1.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.9.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -221,3 +221,19 @@ L'export BeamNG écrit maintenant le décor (OSM ou fictif) dans les formats de 
 
 - « Position introuvable » : avant, seul le GPS était interrogé, et en intérieur il abandonne souvent au bout d'environ 30 s. Maintenant, l'appli affiche tout de suite la dernière position connue de toutes les sources (GPS, réseau, fused, passive). En parallèle, elle demande une position fraîche au fused (Android 12+), au réseau et au GPS : la première réponse gagne. Le message d'échec n'apparaît que si toutes les sources ont échoué et qu'aucune position n'est connue.
 - Libellés de la barre du bas raccourcis (« Générer », « Circuits ») pour ne plus être coupés.
+
+## Nouveautés v0.9.0 — vrai niveau BeamNG (expérimental)
+
+Bug trouvé dans un export réel (« Circuit mixte 5 ») : la route était en moyenne **13,5 m sous le terrain** (de 5 à 17 m). Les altitudes du circuit et le relief venaient de deux sources différentes, avec deux zéros différents. C'est corrigé : avec un relief téléchargé, la route prend toujours l'altitude du terrain sous elle, et route, sol, bâtiments et arbres partagent la même référence.
+
+Avec « inclure relief », l'archive contient maintenant un **niveau complet** :
+- **Terrain `theTerrain.ter`** (format documenté par BeamNG, version 9) + `TerrainBlock`, avec 2 m maximum entre deux points (grille 256 à 2048). Le sol est d'une seule couleur (herbe).
+- **Route posée sur le terrain** : sous la chaussée (+1 m), le sol est mis à la hauteur de la route lissée, puis raccordé au relief réel sur 12 m. Le reste du relief n'est pas modifié.
+- **Arbres dans les bois OSM** : les bois cartographiés sont remplis d'arbres tous les ~9 m. Le bois est réel, mais les positions des arbres sont générées (identifiants négatifs).
+- **Décor fictif par catégorie** : s'il manque seulement les lampadaires ou seulement les arbres, seule cette catégorie est complétée, et elle est marquée FICTIF.
+- **Ciel et départ** : soleil, heure du jour, et point de départ `spawn_default` au début de la route, dans le sens de la course. `info.json` est complété.
+- **Installation** : la procédure est dans `README_BEAMNG.txt`.
+
+Points **non vérifiés** (TrackForge n'a pas le jeu) : rien n'a été chargé dans BeamNG. Deux détails du `.ter` ne sont pas donnés par la documentation et sont repris de Torque3D, le moteur d'origine : l'ordre des lignes (du sud au nord) et le codage des noms de matériaux. Si le sol apparaît faux, il suffit d'importer `data/heightmap_16bit.png` dans le World Editor ; les réglages sont dans `data/heightmap.json`.
+
+L'export se prépare maintenant en arrière-plan, avec un indicateur dans la fenêtre « Exporter ». Un niveau avec terrain prend environ 0,7 s sur PC et plusieurs secondes sur téléphone ; avant, l'appli se figeait pendant ce temps.

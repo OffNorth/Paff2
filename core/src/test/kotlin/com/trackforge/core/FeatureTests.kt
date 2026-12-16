@@ -63,8 +63,40 @@ class FeatureTests {
         val files = BeamNgExporter.export(c, rampField(tb), 128)
         assertTrue(files.keys.any { it.endsWith("data/heightmap_16bit.png") })
         assertTrue(String(files.entries.first { it.key.endsWith("heightmap.json") }.value).contains("sourceResolutionMetersPerPixel"))
-        assertTrue(String(files.entries.first { it.key.endsWith("manifest.json") }.value).contains("INTERMEDIATE"))
+        assertTrue(String(files.entries.first { it.key.endsWith("manifest.json") }.value).contains("EXPERIMENTAL_LEVEL"))
         assertFalse(BeamNgExporter.export(c).keys.any { it.endsWith("heightmap_16bit.png") })
+    }
+
+    @Test fun terrainFileMatchesDocumentedLayoutAndRoadSitsOnIt() {
+        val pts = stadium(100.0, 300.0)
+        val c = Circuit("t", "Test", 1, 1, pts, true, "EDITOR")
+        val tb = BBox.around(BBox.of(pts).center, 1500.0)
+        val files = BeamNgExporter.export(c, rampField(tb), 256)
+        val ter = files.entries.first { it.key.endsWith("theTerrain.ter") }.value
+        val bb = java.nio.ByteBuffer.wrap(ter).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(9, bb.get().toInt()); val n = bb.int; assertEquals(256, n)
+        val hs = IntArray(n * n) { bb.short.toInt() and 0xffff }
+        repeat(n * n) { assertEquals(0, bb.get().toInt()) }
+        assertEquals(1, bb.int); val len = bb.get().toInt(); assertEquals("tf_grass", String(ByteArray(len).also { bb.get(it) }))
+        assertEquals(0, bb.remaining())
+        // the ramp rises eastwards: heights must grow with the column index
+        assertTrue(hs[n / 2 * n + n - 5] > hs[n / 2 * n + 5])
+        val mg = String(files.entries.first { it.key.endsWith("main/MissionGroup/items.level.json") }.value).lines().first { it.contains("TerrainBlock") }
+        val tbj = Json.parseToJsonElement(mg).jsonObject
+        val sq = tbj["squareSize"]!!.jsonPrimitive.double; val maxH = tbj["maxHeight"]!!.jsonPrimitive.double
+        val pos = tbj["position"]!!.jsonArray.map { it.jsonPrimitive.double }
+        fun terrainAt(x: Double, y: Double): Double {
+            val i = ((x - pos[0]) / sq).roundToInt(); val j = ((y - pos[1]) / sq).roundToInt()
+            return hs[j * n + i] / 65536.0 * maxH + pos[2]
+        }
+        val csv = String(files.entries.first { it.key.endsWith("centerline_smooth_local.csv") }.value).lines().drop(1).filter { it.isNotBlank() }
+        var worst = 0.0
+        for (l in csv) { val f = l.split(","); worst = max(worst, abs(terrainAt(f[1].toDouble(), f[2].toDouble()) - f[3].toDouble())) }
+        assertTrue(worst < 0.3, "road vs terrain gap $worst m")
+        // spawn on the ground, level wired
+        val spawn = String(files.entries.first { it.key.endsWith("PlayerDropPoints/items.level.json") }.value)
+        assertTrue(spawn.contains("spawn_default") && String(files.entries.first { it.key.endsWith("info.json") }.value).contains("defaultSpawnPointName"))
+        assertTrue(files.keys.any { it.endsWith("art/terrains/main.materials.json") } && files.keys.any { it.endsWith("tf_grass_b.png") })
     }
 
     private val graph = TestNetworks.grid(7)
@@ -446,5 +478,22 @@ class BeamLevelSceneryTests {
             assertEquals(count * 3 * 2, idx)
         }
         kotlinx.serialization.json.Json.parseToJsonElement(file("main.materials.json"))
+    }
+}
+
+class BeamExportTiming {
+    @Test fun big() {
+        if (System.getenv("TF_TIMING") == null) return
+        val loc = Geo.Local(TestNetworks.ORIGIN)
+        val pts = (0 until 400).map { loc.toLatLon(cos(it / 400.0 * 2 * PI) * 1400, sin(it / 400.0 * 2 * PI) * 1100) }
+        val c = Circuit("big", "Gros", 1, 1, pts, true, "EDITOR")
+        val tb = BBox.around(BBox.of(pts).center, 1800.0)
+        val z = Terrarium.chooseZoom(tb)
+        val field = HeightField.fromTiles(z, Terrarium.tilesFor(tb, z).associateWith { IntArray(256 * 256) { i -> val v = 80.0 + (i % 256) * 0.1 + 32768; val r = (v / 256).toInt(); val g = (v - r * 256).toInt(); (r shl 16) or (g shl 8) } })
+        val t0 = System.nanoTime()
+        val files = BeamNgExporter.export(c, field)
+        val t1 = System.nanoTime()
+        val zip = BeamNgExporter.zip(files)
+        println("TIMING export ${(t1 - t0) / 1e6} ms, zip ${(System.nanoTime() - t1) / 1e6} ms, ${zip.size / 1e6} MB, ter=" + files.entries.first { it.key.endsWith(".ter") }.value.size)
     }
 }

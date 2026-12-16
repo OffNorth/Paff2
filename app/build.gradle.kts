@@ -12,8 +12,8 @@ android {
         applicationId = "com.trackforge.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.8.1"
+        versionCode = 20
+        versionName = "0.9.0"
         // arm64 + armv7 cover real phones/tablets; add "x86_64" for emulators.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

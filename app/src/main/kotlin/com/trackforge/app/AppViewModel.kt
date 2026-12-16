@@ -574,6 +574,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var exportBusy by mutableStateOf(false)
+    fun exportName(c: Circuit, fmt: ExportFormat) = "${BeamNgExporter.slug(c.name)}.${fmt.ext}"
+
+    /** Builds the export off the main thread (a BeamNG level with terrain takes seconds), then calls [then] on the main thread. */
+    fun exportAsync(c: Circuit, fmt: ExportFormat, then: (File) -> Unit) {
+        if (exportBusy) return
+        exportBusy = true
+        viewModelScope.launch {
+            try { then(withContext(Dispatchers.Default) { exportToFile(c, fmt) }) }
+            catch (e: Exception) { toast("Export impossible : ${e.message}") }
+            catch (e: OutOfMemoryError) { toast("Export trop gros pour la mémoire du téléphone") }
+            finally { exportBusy = false }
+        }
+    }
+
     /** Renders the circuit in [fmt] to a cache file. BeamNG yields a zip of an intermediate project. */
     fun exportToFile(c: Circuit, fmt: ExportFormat): File {
         val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }

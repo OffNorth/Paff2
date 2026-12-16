@@ -42,22 +42,26 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
     var pendingSave by remember { mutableStateOf<ExportFormat?>(null) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
         val fmt = pendingSave
-        if (uri != null && fmt != null) runCatching {
-            val f = vm.exportToFile(c, fmt)
-            ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
-            vm.toast("Exporté : ${f.name}")
-        }.onFailure { vm.toast("Export impossible : ${it.message}") }
+        if (uri != null && fmt != null) vm.exportAsync(c, fmt) { f ->
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+                vm.toast("Exporté : ${f.name}")
+            }.onFailure { vm.toast("Enregistrement impossible : ${it.message}") }
+        }
         pendingSave = null
     }
     AlertDialog(onDismissRequest = onClose, confirmButton = { TextButton(onClose) { Text("Fermer") } },
         title = { Text("Exporter « ${c.name} »") },
         text = {
             Column {
+                if (vm.exportBusy) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Préparation de l'export…", style = MaterialTheme.typography.bodySmall)
+                }
                 ExportFormat.entries.forEach { fmt ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(fmt.label, Modifier.weight(1f))
-                        IconButton({ runCatching { shareFile(ctx, vm.exportToFile(c, fmt), fmt.mime) }.onFailure { vm.toast("Export impossible : ${it.message}") } }) { Icon(Icons.Default.Share, "Partager") }
-                        IconButton({ pendingSave = fmt; saver.launch(vm.exportToFile(c, fmt).name) }) { Icon(Icons.Default.SaveAlt, "Enregistrer") }
+                        IconButton({ vm.exportAsync(c, fmt) { f -> runCatching { shareFile(ctx, f, fmt.mime) }.onFailure { vm.toast("Partage impossible : ${it.message}") } } }, enabled = !vm.exportBusy) { Icon(Icons.Default.Share, "Partager") }
+                        IconButton({ pendingSave = fmt; saver.launch(vm.exportName(c, fmt)) }, enabled = !vm.exportBusy) { Icon(Icons.Default.SaveAlt, "Enregistrer") }
                     }
                 }
                 val haveTerrain = vm.beamTerrain?.first == c.id
@@ -69,7 +73,7 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
                     Checkbox(vm.beamFakeScenery, { vm.beamFakeScenery = it })
                     Text("BeamNG : décor fictif si OSM n'en a pas (stands, tribune, arbres, lampadaires, maisons — marqué FICTIF)", style = MaterialTheme.typography.bodySmall)
                 }
-                Text("BeamNG : export intermédiaire. Route lissée (DecalRoad + road_mesh.obj), relief 16 bits si demandé. Décor au format BeamNG : arbres = forêt avec des arbres de base du jeu, lampadaires = modèle de base du jeu (chemins repris du mod BeamNG.Earth, non vérifiés dans le jeu), bâtiments = modèle .dae généré (toits plats). Ce n'est pas une map jouable : pas de terrain .ter ; voir README_BEAMNG.txt.",
+                Text("BeamNG : avec « inclure relief », l'archive contient un niveau complet (terrain .ter, route lissée posée sur le terrain, décor, ciel, point de départ) — expérimental, jamais testé dans le jeu par TrackForge. Sans relief : pas de sol, donc pas jouable. Arbres et lampadaires = modèles de base du jeu (chemins non vérifiés), bâtiments = .dae générés. Installation : README_BEAMNG.txt dans l'archive.",
                     style = MaterialTheme.typography.labelSmall, color = Muted)
             }
         })

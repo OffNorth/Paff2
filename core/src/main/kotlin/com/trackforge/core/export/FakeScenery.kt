@@ -109,6 +109,42 @@ object FakeScenery {
         return Result(OsmFeatures(buildings, emptyList(), trees, lamps), pits, stand)
     }
 
+    /**
+     * Trees inside REAL OSM woods (mapped forest polygons), on a jittered ~9 m grid: the wood is real, the individual
+     * positions are generated (OSM rarely maps single trees in forests). Kept clear of the road and of buildings. Ids negative.
+     */
+    fun fillWoods(
+        woods: List<com.trackforge.core.osm.Area>, loc: Geo.Local, road: SegIndex, halfWidth: Double, seed: Long,
+        buildings: List<Building>, spacingM: Double = 9.0, cap: Int = 6000,
+    ): List<PointFeature> {
+        val rnd = Random(seed xor 0x5eed); val out = ArrayList<PointFeature>(); var id = -1_000_000L
+        for (w in woods) {
+            val ring = w.ring.map { loc.x(it) to loc.y(it) }
+            if (ring.size < 3) continue
+            val minX = ring.minOf { it.first }; val maxX = ring.maxOf { it.first }; val minY = ring.minOf { it.second }; val maxY = ring.maxOf { it.second }
+            var y = minY + spacingM / 2
+            while (y < maxY) {
+                var x = minX + spacingM / 2
+                while (x < maxX) {
+                    if (out.size >= cap) return out
+                    val px = x + (rnd.nextDouble() - 0.5) * spacingM * 0.7; val py = y + (rnd.nextDouble() - 0.5) * spacingM * 0.7
+                    if (com.trackforge.core.osm.Poly.contains(ring, px, py) && road.dist(px, py) >= halfWidth + 4 && buildings.none { inside(it, loc, px, py, 3.0) })
+                        out.add(PointFeature(id--, loc.toLatLon(px, py), 10.0 + rnd.nextDouble() * 8, false))
+                    x += spacingM
+                }
+                y += spacingM
+            }
+        }
+        return out
+    }
+
+    /** Point within [margin] m of a building's bounding box. */
+    fun inside(b: Building, loc: Geo.Local, x: Double, y: Double, margin: Double): Boolean {
+        var minX = Double.MAX_VALUE; var maxX = -Double.MAX_VALUE; var minY = Double.MAX_VALUE; var maxY = -Double.MAX_VALUE
+        for (p in b.footprint) { val px = loc.x(p); val py = loc.y(p); minX = min(minX, px); maxX = max(maxX, px); minY = min(minY, py); maxY = max(maxY, py) }
+        return x in (minX - margin)..(maxX + margin) && y in (minY - margin)..(maxY + margin)
+    }
+
     /** Distance from a point to the polyline, via a 40 m bucket grid of segments. */
     class SegIndex(private val xs: DoubleArray, private val ys: DoubleArray) {
         private val cell = 40.0
