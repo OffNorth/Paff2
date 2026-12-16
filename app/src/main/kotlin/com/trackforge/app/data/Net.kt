@@ -20,6 +20,21 @@ import java.util.Locale
 class NetworkException(message: String, val retryable: Boolean = true) : Exception(message)
 
 object Http {
+    /** Binary GET (map tiles). */
+    fun bytes(url: String, timeoutMs: Int = 30_000): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15_000; c.readTimeout = timeoutMs
+            c.setRequestProperty("User-Agent", UA)
+            val code = c.responseCode
+            if (code !in 200..299) throw NetworkException("Tuile d'altitude indisponible (HTTP $code).", retryable = code >= 500)
+            return c.inputStream.use { it.readBytes() }
+        } catch (e: NetworkException) { throw e }
+        catch (e: java.net.UnknownHostException) { throw NetworkException("Pas de connexion réseau.") }
+        catch (e: java.io.IOException) { throw NetworkException("Erreur réseau : ${e.message}") }
+        finally { c.disconnect() }
+    }
+
     const val UA = "TrackForge/0.1 (Android circuit builder; OpenStreetMap data consumer)"
 
     fun request(url: String, method: String = "GET", body: String? = null, timeoutMs: Int = 60_000, contentType: String? = null): String {

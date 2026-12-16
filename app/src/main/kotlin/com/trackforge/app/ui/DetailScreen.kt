@@ -41,6 +41,9 @@ fun DetailScreen(vm: AppViewModel) {
         while (vm.view3d && autoRotate) { vm.map.rotateBy(0.8); delay(33) }
     }
 
+    var showRelief by rememberSaveable { mutableStateOf(false) }
+    if (showRelief) { Relief3DScreen(vm, c) { showRelief = false }; return }
+
     Box(Modifier.fillMaxSize()) {
         FilledIconButton({ vm.openDetail(null) }, Modifier.padding(12.dp).align(Alignment.TopStart),
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = Panel.copy(alpha = 0.95f), contentColor = MaterialTheme.colorScheme.onSurface)) {
@@ -52,6 +55,7 @@ fun DetailScreen(vm: AppViewModel) {
                 if (vm.view3d) { vm.map.tilt(65.0, 20.0); if (vm.prefs.demUrl.isNotBlank()) vm.map.applyTerrain(true) }
                 else { vm.map.tilt(0.0, 0.0); autoRotate = false; vm.map.applyTerrain(false) }
             }
+            MapFab(Icons.Default.Terrain, "Relief 3D réel", false) { showRelief = true }
             if (vm.view3d) MapFab(Icons.Default.Autorenew, "Rotation", autoRotate) { autoRotate = !autoRotate }
         }
 

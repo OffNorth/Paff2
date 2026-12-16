@@ -381,3 +381,49 @@ class OverpassHelperTests {
         assertNotNull(Overpass.describeError(""))
     }
 }
+
+class TerrainTests {
+    private fun encode(h: Double): Int { val v = h + 32768; val r = (v / 256).toInt(); val g = (v - r * 256).toInt(); val b = ((v - r * 256 - g) * 256).toInt(); return (r shl 16) or (g shl 8) or b }
+
+    @org.junit.jupiter.api.Test fun decodeRoundTrip() {
+        val v = com.trackforge.core.terrain.Terrarium.decode((encode(123.5) shr 16) and 255, (encode(123.5) shr 8) and 255, encode(123.5) and 255)
+        org.junit.jupiter.api.Assertions.assertEquals(123.5f, v, 0.01f)
+    }
+
+    @org.junit.jupiter.api.Test fun meshSceneAndPng() {
+        val area = com.trackforge.core.geo.BBox.around(com.trackforge.core.geo.LatLon(48.4, -4.5), 1000.0)
+        val z = com.trackforge.core.terrain.Terrarium.chooseZoom(area)
+        val tiles = com.trackforge.core.terrain.Terrarium.tilesFor(area, z).associateWith { (x, y) ->
+            IntArray(256 * 256) { i -> encode(100.0 + (x * 256 + i % 256) * 0.5) }   // a ramp rising eastward
+        }
+        val field = com.trackforge.core.terrain.HeightField.fromTiles(z, tiles)
+        val mesh = com.trackforge.core.terrain.TerrainMesh.build(field, area, 30)
+        org.junit.jupiter.api.Assertions.assertTrue(mesh.maxH > mesh.minH)
+        org.junit.jupiter.api.Assertions.assertTrue(mesh.h(29, 15) > mesh.h(0, 15))
+        val track = listOf(-300.0 to -200.0, 300.0 to -200.0, 300.0 to 200.0, -300.0 to 200.0)
+        val sc = com.trackforge.core.terrain.SceneBuilder.build(mesh, track, true, com.trackforge.core.terrain.Camera3D(30.0, 50.0, 3000.0), 1000f, 800f, 2.0)
+        org.junit.jupiter.api.Assertions.assertTrue(sc.vertexCount >= 29 * 29 * 6)
+        org.junit.jupiter.api.Assertions.assertTrue(sc.verts.all { it.isFinite() })
+        val png = com.trackforge.core.export.PngWriter.gray16(4, 4, IntArray(16) { it * 1000 })
+        org.junit.jupiter.api.Assertions.assertEquals(0x89, png[0].toInt() and 255)
+        org.junit.jupiter.api.Assertions.assertNotNull(javax.imageio.ImageIO.read(png.inputStream()))
+    }
+}
+
+class TerrainRender {
+    @org.junit.jupiter.api.Test fun renderPreview() {
+        val out = System.getenv("TF_RENDER") ?: return
+        val area = com.trackforge.core.geo.BBox.around(com.trackforge.core.geo.LatLon(48.4, -4.5), 1500.0)
+        val z = 13
+        val tiles = com.trackforge.core.terrain.Terrarium.tilesFor(area, z).associateWith { _ ->
+            IntArray(256 * 256) { i -> val x = i % 256 - 128; val y = i / 256 - 128; val h = 200.0 * Math.exp(-(x * x + y * y) / 6000.0) + 50; val v = h + 32768; val r = (v / 256).toInt(); val g = (v - r * 256).toInt(); (r shl 16) or (g shl 8) or ((v - r * 256 - g) * 256).toInt() }
+        }
+        val mesh = com.trackforge.core.terrain.TerrainMesh.build(com.trackforge.core.terrain.HeightField.fromTiles(z, tiles), area, 80)
+        val track = (0 until 40).map { Math.cos(it / 40.0 * 6.2832) * 700 to Math.sin(it / 40.0 * 6.2832) * 500 }
+        val sc = com.trackforge.core.terrain.SceneBuilder.build(mesh, track, true, com.trackforge.core.terrain.Camera3D(30.0, 45.0, 4000.0), 900f, 700f, 2.0)
+        val img = java.awt.image.BufferedImage(900, 700, 1); val g = img.createGraphics(); g.color = java.awt.Color(11, 14, 19); g.fillRect(0, 0, 900, 700)
+        for (t in 0 until sc.vertexCount / 3) { g.color = java.awt.Color(sc.colors[t * 3], true)
+            g.fillPolygon(IntArray(3) { sc.verts[t * 6 + it * 2].toInt() }, IntArray(3) { sc.verts[t * 6 + it * 2 + 1].toInt() }, 3) }
+        javax.imageio.ImageIO.write(img, "png", java.io.File(out))
+    }
+}
