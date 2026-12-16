@@ -42,7 +42,7 @@ fun DetailScreen(vm: AppViewModel) {
     }
 
     var showRelief by rememberSaveable { mutableStateOf(false) }
-    if (showRelief) { Relief3DScreen(vm, c) { showRelief = false }; return }
+    if (showRelief) { Relief3DScreen(vm, c, onClose = { showRelief = false }); return }
 
     Box(Modifier.fillMaxSize()) {
         FilledIconButton({ vm.openDetail(null) }, Modifier.padding(12.dp).align(Alignment.TopStart),
