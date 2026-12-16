@@ -1,0 +1,70 @@
+package com.trackforge.core.osm
+
+import com.trackforge.core.geo.BBox
+import com.trackforge.core.geo.LatLon
+import kotlinx.serialization.json.*
+
+data class RoadWay(
+    val id: Long,
+    val tags: Map<String, String>,
+    val nodeIds: List<Long>,
+    val geometry: List<LatLon>,
+) {
+    val highway get() = tags["highway"] ?: ""
+    val name get() = tags["name"]
+    val ref get() = tags["ref"]
+    val surface get() = tags["surface"]
+    val isRoundabout get() = tags["junction"] == "roundabout" || tags["junction"] == "circular"
+    val maxspeedKmh: Int? get() = tags["maxspeed"]?.takeWhile { it.isDigit() }?.toIntOrNull()
+
+    /** true when drivable only in way direction. */
+    val onewayForward get() = tags["oneway"] in setOf("yes", "true", "1") || isRoundabout ||
+        (tags["oneway"] == null && tags["highway"] == "motorway")
+    val onewayBackward get() = tags["oneway"] == "-1" || tags["oneway"] == "reverse"
+}
+
+object Overpass {
+    /** Overpass endpoints, tried in order. Public instances are rate-limited: use your own for heavy use. */
+    val DEFAULT_ENDPOINTS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+    )
+
+    /** Largest searchable area (km²) – protects the public servers. */
+    const val MAX_AREA_KM2 = 60.0
+
+    fun buildQuery(bbox: BBox, classes: Set<RoadClass>, timeoutS: Int = 60): String {
+        val set = classes.joinToString("|") { it.osm + "|" + it.osm + "_link" }
+        val b = "${bbox.south},${bbox.west},${bbox.north},${bbox.east}"
+        return "[out:json][timeout:$timeoutS];\n" +
+            "way[\"highway\"~\"^($set)\$\"][\"area\"!=\"yes\"][\"access\"!~\"^(no|private)\$\"]($b);\n" +
+            "out geom;"
+    }
+
+    /** Parses an Overpass `out geom` JSON response into drivable ways. */
+    fun parse(json: String, allowed: Set<RoadClass> = RoadClass.entries.toSet()): List<RoadWay> {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val elements = root["elements"]?.jsonArray ?: return emptyList()
+        val out = ArrayList<RoadWay>(elements.size)
+        for (el in elements) {
+            val o = el.jsonObject
+            if (o["type"]?.jsonPrimitive?.content != "way") continue
+            val id = o["id"]?.jsonPrimitive?.longOrNull ?: continue
+            val tags = o["tags"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content } ?: continue
+            if (!RoadFilter.isDrivable(tags, allowed)) continue
+            val nodes = o["nodes"]?.jsonArray?.map { it.jsonPrimitive.long } ?: continue
+            val geomEl = o["geometry"]?.jsonArray ?: continue
+            if (geomEl.size != nodes.size) continue
+            var ok = true
+            val geom = ArrayList<LatLon>(geomEl.size)
+            for (g in geomEl) {
+                if (g is JsonNull) { ok = false; break }
+                val go = g.jsonObject
+                geom.add(LatLon(go["lat"]!!.jsonPrimitive.double, go["lon"]!!.jsonPrimitive.double))
+            }
+            if (!ok || geom.size < 2) continue
+            out.add(RoadWay(id, tags, nodes, geom))
+        }
+        return out
+    }
+}
