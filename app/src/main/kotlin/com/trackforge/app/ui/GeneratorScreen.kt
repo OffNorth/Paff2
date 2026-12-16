@@ -2,6 +2,7 @@ package com.trackforge.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -23,13 +24,16 @@ import kotlin.math.roundToInt
 @Composable
 fun GeneratorScreen(vm: AppViewModel) {
     var expanded by remember { mutableStateOf(true) }
+    var hidden by remember { mutableStateOf(false) }   // panneau réduit : la carte reste visible
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
     Box(Modifier.fillMaxSize()) {
-        SheetPanel(Modifier.align(Alignment.BottomCenter).heightIn(max = 560.dp)) {
+        SheetPanel(Modifier.align(Alignment.BottomCenter).heightIn(max = maxH)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Générateur automatique", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                IconButton({ expanded = !expanded }) { Icon(if (expanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess, "Paramètres") }
+                IconButton({ expanded = !expanded; hidden = false }) { Icon(Icons.Default.Tune, "Paramètres") }
+                IconButton({ hidden = !hidden }) { Icon(if (hidden) Icons.Default.ExpandLess else Icons.Default.ExpandMore, "Réduire / agrandir") }
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!hidden) LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (expanded) item {
                     Text("Centre de recherche : le centre de la carte", style = MaterialTheme.typography.labelMedium, color = Muted)
                     Text("Rayon : ${vm.genRadius.roundToInt()} m", style = MaterialTheme.typography.labelMedium)

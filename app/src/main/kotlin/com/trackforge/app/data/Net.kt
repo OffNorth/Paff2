@@ -133,30 +133,30 @@ class Geocoder(private val prefs: Prefs) {
     }
 }
 
-/** Altitudes from an Open-Meteo-compatible endpoint (Copernicus DEM, ~90 m). Returns null on failure: never invented. */
+/**
+ * Altitudes from an Open-Meteo-compatible endpoint (Copernicus DEM, ~90 m), with OpenTopoData (SRTM 30 m)
+ * as fallback. Returns null on failure (never invented); [lastError] says why.
+ *
+ * The DEM is ~90 m wide, so sampling finer than that adds nothing: at most [MAX_SAMPLES] points are
+ * requested (one single request), then interpolated along the track.
+ */
 class ElevationService(private val prefs: Prefs) {
-    suspend fun forPoints(points: List<LatLon>, spacingM: Double = 40.0): List<Double?>? = withContext(Dispatchers.IO) {
-        if (points.size < 2) return@withContext null
+    var lastError: String = ""
+        private set
+
+    suspend fun forPoints(points: List<LatLon>): List<Double?>? = withContext(Dispatchers.IO) {
+        lastError = ""
+        if (points.size < 2) { lastError = "tracé trop court"; return@withContext null }
         val cum = Geo.cumulative(points)
+        val spacing = maxOf(60.0, cum.last() / (MAX_SAMPLES - 5))
         val sampleIdx = ArrayList<Int>().apply {
-            add(0); var next = spacingM
-            for (i in 1 until points.size) if (cum[i] >= next) { add(i); next = cum[i] + spacingM }
+            add(0); var next = spacing
+            for (i in 1 until points.size) if (cum[i] >= next) { add(i); next = cum[i] + spacing }
             if (last() != points.size - 1) add(points.size - 1)
         }
-        if (sampleIdx.size > 1500) return@withContext null   // refuse huge requests
-        val values = HashMap<Int, Double>()
-        try {
-            for (chunk in sampleIdx.chunked(100)) {
-                val lat = chunk.joinToString(",") { "%.5f".format(Locale.US, points[it].lat) }
-                val lon = chunk.joinToString(",") { "%.5f".format(Locale.US, points[it].lon) }
-                val text = Http.request("${prefs.elevationUrl}?latitude=$lat&longitude=$lon", timeoutMs = 30_000)
-                val arr = Json.parseToJsonElement(text).jsonObject["elevation"]?.jsonArray ?: return@withContext null
-                if (arr.size != chunk.size) return@withContext null
-                chunk.forEachIndexed { k, idx -> arr[k].jsonPrimitive.doubleOrNull?.let { values[idx] = it } }
-                delay(250)
-            }
-        } catch (e: Exception) { return@withContext null }
-        if (values.size < sampleIdx.size) return@withContext null
+        while (sampleIdx.size > MAX_SAMPLES) sampleIdx.removeAt(sampleIdx.size / 2)
+        val sample = sampleIdx.map { points[it] }
+        val values = primary(sample) ?: fallback(sample) ?: return@withContext null
         // linear interpolation between sampled points (distance based)
         val out = ArrayList<Double?>(points.size)
         var s = 0
@@ -164,8 +164,41 @@ class ElevationService(private val prefs: Prefs) {
             while (s < sampleIdx.size - 2 && sampleIdx[s + 1] < i) s++
             val a = sampleIdx[s]; val b = sampleIdx[s + 1]
             val t = if (cum[b] - cum[a] < 1e-6) 0.0 else ((cum[i] - cum[a]) / (cum[b] - cum[a])).coerceIn(0.0, 1.0)
-            out.add(values[a]!! + t * (values[b]!! - values[a]!!))
+            out.add(values[s] + t * (values[s + 1] - values[s]))
         }
         out
     }
+
+    /** Runs [block] up to 3 times, backing off on throttling/server errors. */
+    private suspend fun <T> retrying(block: () -> T): T? {
+        var wait = 1500L
+        for (attempt in 1..3) {
+            try { return block() }
+            catch (e: NetworkException) {
+                lastError = e.message ?: "erreur réseau"
+                if (!e.retryable || attempt == 3) return null
+                delay(wait); wait *= 2
+            } catch (e: Exception) { lastError = "réponse illisible (${e.javaClass.simpleName})"; return null }
+        }
+        return null
+    }
+
+    private suspend fun primary(pts: List<LatLon>): List<Double>? = retrying {
+        val lat = pts.joinToString(",") { "%.5f".format(Locale.US, it.lat) }
+        val lon = pts.joinToString(",") { "%.5f".format(Locale.US, it.lon) }
+        val text = Http.request("${prefs.elevationUrl}?latitude=$lat&longitude=$lon", timeoutMs = 30_000)
+        val arr = Json.parseToJsonElement(text).jsonObject["elevation"]?.jsonArray ?: throw NetworkException("réponse sans altitude", false)
+        if (arr.size != pts.size) throw NetworkException("réponse incomplète", false)
+        arr.map { it.jsonPrimitive.doubleOrNull ?: throw NetworkException("altitude manquante", false) }
+    }
+
+    private suspend fun fallback(pts: List<LatLon>): List<Double>? = retrying {
+        val loc = pts.joinToString("|") { "%.5f,%.5f".format(Locale.US, it.lat, it.lon) }
+        val text = Http.request("https://api.opentopodata.org/v1/srtm30m?locations=$loc", timeoutMs = 30_000)
+        val res = Json.parseToJsonElement(text).jsonObject["results"]?.jsonArray ?: throw NetworkException("réponse sans résultat", false)
+        if (res.size != pts.size) throw NetworkException("réponse incomplète", false)
+        res.map { it.jsonObject["elevation"]?.jsonPrimitive?.doubleOrNull ?: throw NetworkException("altitude manquante (hors couverture SRTM ?)", false) }
+    }
+
+    companion object { const val MAX_SAMPLES = 100 }
 }

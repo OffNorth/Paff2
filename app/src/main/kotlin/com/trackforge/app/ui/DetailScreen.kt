@@ -1,6 +1,12 @@
 package com.trackforge.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -8,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -25,6 +32,10 @@ fun DetailScreen(vm: AppViewModel) {
     var showConfig by remember { mutableStateOf(false) }
     var autoRotate by remember { mutableStateOf(false) }
     val demo = c.id.startsWith("demo-")
+    // 0 = réduit (carte visible), 1 = moitié, 2 = grand
+    var level by rememberSaveable { mutableIntStateOf(1) }
+    val screenH = LocalConfiguration.current.screenHeightDp
+    val maxH = when (level) { 0 -> 118.dp; 1 -> (screenH * 0.42f).dp; else -> (screenH * 0.78f).dp }
 
     LaunchedEffect(vm.view3d, autoRotate) {
         while (vm.view3d && autoRotate) { vm.map.rotateBy(0.8); delay(33) }
@@ -44,7 +55,20 @@ fun DetailScreen(vm: AppViewModel) {
             if (vm.view3d) MapFab(Icons.Default.Autorenew, "Rotation", autoRotate) { autoRotate = !autoRotate }
         }
 
-        SheetPanel(Modifier.align(Alignment.BottomCenter).heightIn(max = 600.dp)) {
+        SheetPanel(Modifier.align(Alignment.BottomCenter).heightIn(max = maxH)) {
+            // poignée : glisser vers le bas pour réduire, vers le haut pour agrandir (ou toucher)
+            var drag by remember { mutableFloatStateOf(0f) }
+            Box(Modifier.fillMaxWidth().height(30.dp)
+                .clickable { level = (level + 1) % 3 }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onVerticalDrag = { ch, amount -> drag += amount; ch.consume() },
+                        onDragEnd = { if (drag > 50f) level = maxOf(0, level - 1) else if (drag < -50f) level = minOf(2, level + 1) },
+                    )
+                }, contentAlignment = Alignment.Center) {
+                Box(Modifier.width(48.dp).height(5.dp).background(Muted, RoundedCornerShape(3.dp)))
+            }
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(c.name, style = MaterialTheme.typography.titleLarge)
                 Text(CircuitSource.entries.firstOrNull { it.name == c.source }?.label ?: c.source, style = MaterialTheme.typography.labelMedium, color = Cyan)

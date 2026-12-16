@@ -312,7 +312,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (elev == null && prefs.fetchElevation) {
                 toast("Récupération des altitudes…")
                 elev = elevation.forPoints(c.points)
-                if (elev == null) toast("Altitudes indisponibles (réseau) : circuit enregistré sans dénivelé")
+                if (elev == null) toast("Altitudes indisponibles (${elevation.lastError}) : circuit enregistré sans dénivelé")
             }
             val existing = store.load(id)
             val saved = c.copy(id = id, createdAt = existing?.createdAt ?: c.createdAt, updatedAt = System.currentTimeMillis(), elevations = elev)
@@ -365,14 +365,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (out.isNotEmpty() && prefs.fetchElevation && !genCancel) {
                     genProgress = "Altitudes des meilleurs circuits…"
                     out = out.mapIndexed { i, c ->
-                        if (i >= 6) c else elevation.forPoints(c.points)?.let { gen.rescoreWithElevation(c, it, params) } ?: c
+                        if (i >= 4) c else elevation.forPoints(c.points)?.let { gen.rescoreWithElevation(c, it, params) } ?: c
                     }.sortedByDescending { it.score }
                 }
                 lastGenParams = params; lastGenerator = gen
                 candidates = out
                 selectedCandidate = if (out.isEmpty()) -1 else 0
                 genProgress = if (out.isEmpty()) "Aucune boucle trouvée : élargissez le rayon, la plage de longueur ou les catégories de routes." else "${out.size} circuit(s) trouvé(s)"
-                if (out.isNotEmpty()) map.fit(out[0].points, bottomPaddingPx = 700)
+                if (out.isNotEmpty()) map.fit(out[0].points, bottomPaddingPx = 560)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { genProgress = "Échec : ${e.message}"; toast(e.message ?: "Erreur") }
             finally { genRunning = false; refreshOverlays() }
@@ -381,7 +381,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelGenerate() { genCancel = true }
 
-    fun selectCandidate(i: Int) { selectedCandidate = i; refreshOverlays(); candidates.getOrNull(i)?.let { map.fit(it.points, bottomPaddingPx = 700) } }
+    fun selectCandidate(i: Int) { selectedCandidate = i; refreshOverlays(); candidates.getOrNull(i)?.let { map.fit(it.points, bottomPaddingPx = 560) } }
 
     private fun pickCandidateAt(p: LatLon, tol: Double) {
         var best = -1; var bd = tol * 1.5
@@ -402,9 +402,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = candidates.getOrNull(i) ?: return
         viewModelScope.launch {
             val base = candidateToCircuit(c, "${genType.label} ${store.list().size + 1}")
-            val elev = if (prefs.fetchElevation) elevation.forPoints(c.points) else null
+            val elev = c.elevations ?: if (prefs.fetchElevation) elevation.forPoints(c.points) else null
             store.save(base.copy(elevations = elev)); refreshCircuits()
-            toast(if (elev == null && prefs.fetchElevation) "Enregistré sans altitude (service injoignable)" else "Circuit enregistré dans Mes circuits")
+            toast(if (elev == null && prefs.fetchElevation) "Enregistré sans altitude : ${elevation.lastError}" else "Circuit enregistré dans Mes circuits")
         }
     }
 
@@ -422,7 +422,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailStats = null
         if (c != null) viewModelScope.launch { detailStats = withContext(Dispatchers.Default) { c.stats() } }
         refreshOverlays()
-        if (c != null) map.fit(c.points, bottomPaddingPx = 760) else map.tilt(0.0, 0.0)
+        if (c != null) map.fit(c.points, bottomPaddingPx = 620) else map.tilt(0.0, 0.0)
     }
 
     fun fetchDetailElevation() {
@@ -430,7 +430,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             toast("Récupération des altitudes…")
             val e = elevation.forPoints(c.points)
-            if (e == null) { toast("Altitudes indisponibles : service injoignable"); return@launch }
+            if (e == null) { toast("Altitudes indisponibles : ${elevation.lastError}. Réessayez dans un instant."); return@launch }
             val upd = c.copy(elevations = e, updatedAt = System.currentTimeMillis())
             if (!c.id.startsWith("demo-")) { store.save(upd); refreshCircuits() }
             detail = upd; detailStats = withContext(Dispatchers.Default) { upd.stats() }

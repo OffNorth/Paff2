@@ -50,6 +50,8 @@ data class Candidate(
     val breakdown: Map<String, Double>,
     val edgeIds: Set<Int>,
     val elevationKnown: Boolean = false,
+    /** Altitudes parallel to [points] when they were fetched (reused when saving: no second request). */
+    val elevations: List<Double?>? = null,
 ) {
     val lengthM get() = stats.lengthM
     val wayIds: List<Long> get() = arcs.map { it.edge.wayId }.distinct()
@@ -213,7 +215,7 @@ class Generator(private val fullGraph: RoadGraph) {
     fun rescoreWithElevation(c: Candidate, elevations: List<Double?>, p: GeneratorParams): Candidate {
         val stats = TrackAnalyzer.analyze(c.points, true, elevations)
         val (score, br) = score(c.arcs, stats, p)
-        return c.copy(stats = stats, score = score, breakdown = br, elevationKnown = stats.elevation != null)
+        return c.copy(stats = stats, score = score, breakdown = br, elevationKnown = stats.elevation != null, elevations = elevations)
     }
 
     private fun trap(x: Double, lo: Double, a: Double, b: Double, hi: Double): Double = when {

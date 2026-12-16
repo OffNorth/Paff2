@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.1.2.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.1.3.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -115,8 +115,8 @@ Une archive `.zip` contenant : l'axe en mètres locaux (`centerline_local.csv`),
 - L'APK se compile, est installable (signature debug) et déclare les bonnes permissions.
 
 **Non vérifié :**
-- **L'application n'a jamais été lancée sur un appareil ni un émulateur** (pas de KVM dans l'environnement de build). Écrans Compose, gestes sur la carte, géolocalisation, partage de fichiers et rendu MapLibre sont compilés mais **non testés à l'exécution** : attendez-vous à des défauts d'ergonomie ou à des bugs à corriger lors des premiers essais.
-- **Aucune requête réseau réelle** (Overpass, Nominatim, altitude) : l'environnement ne joignait pas Overpass. Le moteur est testé sur des réseaux OSM synthétiques au format Overpass, pas sur des routes réelles. Les performances sur de grandes zones denses (≈ 60 km² de ville) sont à mesurer.
+- **Essais sur appareil limités** : l'app a été lancée par l'utilisateur sur un Xiaomi (Android 17). Vu fonctionner : démarrage, carte, géolocalisation, chargement du réseau routier réel, génération de circuits sur de vraies routes, fiche d'un circuit. **Pas encore testés** : éditeur (tracé, points, départ/chronos/stands), export/partage/import, fusion, 3D, mesure, recherche de lieux. Attendez-vous à des défauts.
+- **Tests automatisés sur réseaux synthétiques** : l'environnement de build ne joignait pas Overpass ; les tests du moteur utilisent des réseaux OSM synthétiques au format Overpass. Sur appareil, Overpass et la génération ont fonctionné sur de vraies routes. Les performances sur de grandes zones denses (≈ 60 km² de ville) restent à mesurer.
 - Le générateur ne garantit pas de trouver une boucle : cela dépend du réseau (le message l'explique).
 
 **Écarts avec le cahier des charges :**
