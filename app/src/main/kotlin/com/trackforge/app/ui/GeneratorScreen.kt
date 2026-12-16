@@ -86,6 +86,7 @@ fun GeneratorScreen(vm: AppViewModel) {
                                 Text("Boucle routière candidate : ce n'est pas un circuit homologué ; vérifiez la législation locale avant tout usage.",
                                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                                 Row {
+                                    TextButton({ vm.previewCandidate3d(i) }) { Icon(Icons.Default.ViewInAr, null); Spacer(Modifier.width(4.dp)); Text("Simuler 3D") }
                                     TextButton({ vm.saveCandidate(i) }) { Icon(Icons.Default.Save, null); Spacer(Modifier.width(4.dp)); Text("Enregistrer") }
                                     TextButton({ vm.loadIntoEditor(vm.candidateToCircuit(c, "${vm.genType.label} ${i + 1}")) }) { Icon(Icons.Default.Edit, null); Spacer(Modifier.width(4.dp)); Text("Éditer") }
                                 }

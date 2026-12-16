@@ -32,7 +32,7 @@ private class ReliefData(val mesh: TerrainMesh, val track: List<Pair<Double, Dou
 
 /** Vrai relief 3D : tuiles d'altitude Terrarium (SRTM/…) → maillage, rendu logiciel sur Canvas. Rien n'est inventé. */
 @Composable
-fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
+fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: (() -> Unit)? = null) {
     var data by remember { mutableStateOf<ReliefData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -110,6 +110,7 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
                     style = MaterialTheme.typography.labelSmall, color = Muted)
                 Text("Exagération verticale ×%.1f (visuelle uniquement)".format(exag), style = MaterialTheme.typography.labelMedium)
                 Slider(exag, { exag = it }, valueRange = 1f..5f)
+                if (onSave != null) Button(onSave) { Text("Enregistrer ce circuit") }
                 Text("Glisser : orbite · Pincer : zoom. Données SRTM/Terrarium : sur route, le relief du modèle est lissé (pas de remblais ni ponts).",
                     style = MaterialTheme.typography.labelSmall, color = Muted)
             }

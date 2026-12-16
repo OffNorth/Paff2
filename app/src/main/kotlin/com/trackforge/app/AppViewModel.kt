@@ -400,6 +400,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             elevations = null, wayIds = c.wayIds, notes = "Boucle routière candidate (non homologuée). Score ${"%.0f".format(c.score)}/100.")
     }
 
+    /** Circuit being previewed in 3D (simulation) before being saved. */
+    var preview3d by mutableStateOf<Circuit?>(null)
+
+    fun previewCandidate3d(i: Int) {
+        val c = candidates.getOrNull(i) ?: return
+        selectedCandidate = i
+        preview3d = candidateToCircuit(c, "${genType.label} ${i + 1}").copy(elevations = c.elevations)
+    }
+
     fun saveCandidate(i: Int) {
         val c = candidates.getOrNull(i) ?: return
         viewModelScope.launch {
@@ -520,7 +529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(t: Tab) {
         if (t != Tab.LIBRARY && t != Tab.SETTINGS) { /* keep map-based tabs */ }
-        tab = t; if (t != Tab.LIBRARY) { detail = null; view3d = false; map.tilt(0.0, 0.0, 300) }
+        tab = t; preview3d = null; if (t != Tab.LIBRARY) { detail = null; view3d = false; map.tilt(0.0, 0.0, 300) }
         selectedEdge = null; refreshOverlays()
     }
 

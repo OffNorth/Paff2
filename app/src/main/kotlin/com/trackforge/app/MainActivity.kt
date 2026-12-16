@@ -84,6 +84,9 @@ fun App(vm: AppViewModel) {
                 Tab.LIBRARY -> if (vm.detail != null) DetailScreen(vm) else LibraryScreen(vm)
                 Tab.SETTINGS -> SettingsScreen(vm)
             }
+            vm.preview3d?.let { p ->
+                Relief3DScreen(vm, p, onClose = { vm.preview3d = null }, onSave = if (vm.tab == Tab.GENERATOR) ({ vm.saveCandidate(vm.selectedCandidate); vm.preview3d = null }) else null)
+            }
         }
     }
 }

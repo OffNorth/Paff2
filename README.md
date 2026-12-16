@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.1.6.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.1.7.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -149,3 +149,5 @@ Données routières © contributeurs OpenStreetMap, sous licence ODbL ; l'attrib
 ## Relief 3D réel (v0.1.6)
 
 Bouton « Relief 3D réel » dans le détail d'un circuit : télécharge les tuiles d'altitude Terrarium (AWS Open Data, SRTM/…, sans clé), construit un maillage 80×80 et le rend en 3D (orbite au doigt, pincer pour zoomer, exagération verticale réglable). Le tracé est plaqué sur le terrain. Limites assumées : résolution réelle affichée (≈ 5–40 m/px selon le zoom), pas de ponts/remblais, et si des tuiles manquent le relief est refusé plutôt qu'inventé. Ce n'est **pas** encore une map jouable BeamNG (export intermédiaire seulement). Non testé sur appareil ; le rendu a été vérifié sur une image générée par les tests (`TF_RENDER=fichier.png`).
+
+Depuis v0.1.7 : « Simuler 3D » sur chaque circuit candidat du générateur ouvre ce relief avant enregistrement (bouton « Enregistrer ce circuit » inclus).
