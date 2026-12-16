@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.1.1-diag.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.1.2.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler

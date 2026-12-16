@@ -69,13 +69,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var searching by mutableStateOf(false)
     private var roadsJob: Job? = null
 
-    init {
-        map.onTap = { p, mpp -> onMapTap(p, mpp) }
-        map.onCameraIdle = { _, z, bb -> zoom = z; viewBBox = bb }
-        refreshCircuits()
-        refreshOverlays()
-    }
-
     fun toast(s: String) { message = s }
 
     fun areaLabel(): String {
@@ -532,4 +525,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearCache() { overpass.clear(); toast("Cache routes vidé") }
     fun cacheSize() = overpass.cacheSizeBytes()
     fun reloadMapStyle() { map.loadStyle() }
+
+    // Must stay LAST: Kotlin runs initializers in declaration order, and these calls use every property above.
+    init {
+        map.onTap = { p, mpp -> onMapTap(p, mpp) }
+        map.onCameraIdle = { _, z, bb -> zoom = z; viewBBox = bb }
+        refreshCircuits()
+        refreshOverlays()
+    }
 }
