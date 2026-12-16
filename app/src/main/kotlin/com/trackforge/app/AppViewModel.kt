@@ -100,7 +100,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 graph = g
                 selectedEdge = null
                 roadStatus = "${g.edges.size} tronçons · ${"%.0f".format(g.totalLength / 1000)} km" +
-                    (if (res.stale) " · cache périmé (hors ligne)" else if (res.fromCache) " · cache" else "")
+                    (if (res.stale) " · cache périmé (hors ligne)" else if (res.fromCache) " · cache" else "") +
+                    (if (res.missingTiles > 0) " · ⚠ ${res.missingTiles}/${res.totalTiles} zones manquantes (serveur saturé) : relancez dans une minute pour compléter" else "")
                 if (g.edges.isEmpty()) toast("Aucune route dans cette zone avec ces filtres")
                 if (fit) map.fit(b)
             } catch (e: CancellationException) { throw e }
@@ -323,7 +324,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var confirmOpen = false
 
     // ---------------------------------------------------------------- generator
-    var genRadius by mutableFloatStateOf(2000f)
+    var genRadius by mutableFloatStateOf(1500f)
     var genMin by mutableFloatStateOf(2000f)
     var genMax by mutableFloatStateOf(6000f)
     var genType by mutableStateOf(CircuitType.MIXED)
@@ -355,7 +356,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 genProgress = "Téléchargement du réseau routier…"
                 val classes = if (genType == CircuitType.RALLY) roadClasses + RoadClass.TRACK else roadClasses
                 val res = overpass.roads(bbox, classes) { genProgress = it }
-                genProgress = "Construction du graphe…"
+                genProgress = if (res.missingTiles > 0) "⚠ ${res.missingTiles}/${res.totalTiles} zones manquantes (serveur saturé) : recherche sur la partie disponible…" else "Construction du graphe…"
+                if (res.missingTiles > 0) toast("Serveurs Overpass saturés : ${res.missingTiles}/${res.totalTiles} zones manquantes. Relancez plus tard pour compléter.")
                 val g = withContext(Dispatchers.Default) { RoadGraph.build(res.ways) }
                 val gen = Generator(g)
                 val list = withContext(Dispatchers.Default) {
