@@ -133,7 +133,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
         if (provider == null) { toast("Localisation désactivée sur l'appareil"); return }
         lm.getLastKnownLocation(provider)?.let { applyLocation(it.latitude, it.longitude) }
-        val consumer = androidx.core.util.Consumer<android.location.Location> { loc ->
+        val consumer = androidx.core.util.Consumer<android.location.Location?> { loc ->
             if (loc != null) applyLocation(loc.latitude, loc.longitude) else if (myPos == null) toast("Position introuvable")
         }
         val cancel: android.os.CancellationSignal? = null
