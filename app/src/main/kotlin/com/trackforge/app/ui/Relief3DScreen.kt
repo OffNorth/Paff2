@@ -67,6 +67,7 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
 
     // buildings, woods, water (OSM)
     var showFeatures by remember { mutableStateOf(true) }
+    var realRoad by remember { mutableStateOf(true) }
     var features by remember { mutableStateOf<com.trackforge.core.osm.OsmFeatures?>(null) }
     var featBusy by remember { mutableStateOf(false) }
     var featError by remember { mutableStateOf<String?>(null) }
@@ -187,7 +188,8 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
                     }
                 }
             ) {
-                val sc = renderer.render(camera(), size.width, size.height, exag.toDouble(), trackWidthM = max(14.0, max(d.mesh.sizeX, d.mesh.sizeY) / 120))
+                val sc = renderer.render(camera(), size.width, size.height, exag.toDouble(), trackWidthM = if (realRoad) max(c.config.trackWidth, camera().distance / 250.0) else max(14.0, max(d.mesh.sizeX, d.mesh.sizeY) / 120),
+                    road = if (realRoad) RoadStyle.REALISTIC else RoadStyle.HIGHLIGHT)
                 drawIntoCanvas {
                     paint.shader = shader
                     it.nativeCanvas.drawVertices(android.graphics.Canvas.VertexMode.TRIANGLES, sc.vertexCount * 2, sc.verts, 0,
@@ -238,6 +240,7 @@ fun Relief3DScreen(vm: AppViewModel, c: Circuit, onClose: () -> Unit, onSave: ((
                     if (vm.prefs.satelliteUrl.isBlank()) Text("Satellite : renseignez une URL de tuiles dans Réglages.", style = MaterialTheme.typography.labelSmall, color = Muted)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(showFeatures, { showFeatures = !showFeatures }, { Text("Bâtiments, arbres, lampadaires, eau") })
+                        FilterChip(realRoad, { realRoad = !realRoad }, { Text("Route réaliste") })
                     }
                     if (showFeatures) {
                         if (featError != null) { Text("Bâtiments indisponibles : $featError", style = MaterialTheme.typography.labelSmall, color = Orange); OutlinedButton({ attempt++ }) { Text("Réessayer les bâtiments") } }

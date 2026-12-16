@@ -102,6 +102,8 @@ object FeatureLocalizer {
     }
 }
 
+enum class RoadStyle { HIGHLIGHT, REALISTIC }
+
 /** Triangles for `Canvas.drawVertices` (flat colours, or texture coordinates when textured), already in painter order. */
 class Scene(val verts: FloatArray, val colors: IntArray, val texs: FloatArray?, val vertexCount: Int)
 
@@ -161,6 +163,27 @@ class SceneRenderer(
         }
     }
 
+    // mitred lateral normals at each track vertex (seamless road ribbon in bends) and cumulative length
+    private val vn: Array<DoubleArray> = Array(track.size) { i ->
+        val m = track.size
+        val prev = if (closed) track[(i + m - 1) % m] else track[max(0, i - 1)]
+        val next = if (closed) track[(i + 1) % m] else track[min(m - 1, i + 1)]
+        val cur = track[i]
+        fun unit(ax: Double, ay: Double): DoubleArray { val l = hypot(ax, ay); return if (l < 1e-9) doubleArrayOf(0.0, 0.0) else doubleArrayOf(ax / l, ay / l) }
+        var d1 = unit(cur.first - prev.first, cur.second - prev.second); val d2 = unit(next.first - cur.first, next.second - cur.second)
+        if (d1[0] == 0.0 && d1[1] == 0.0) d1 = d2
+        val mx = -d1[1] + -d2[1]; val my = d1[0] + d2[0]
+        val ml = hypot(mx, my)
+        val p2x = -d2[1]; val p2y = d2[0]
+        if (ml < 1e-6) doubleArrayOf(p2x, p2y) else {
+            val nx = mx / ml; val ny = my / ml
+            val sc = 1.0 / max(0.55, nx * p2x + ny * p2y)
+            doubleArrayOf(nx * sc, ny * sc)
+        }
+    }
+    private val segVerts: List<IntArray> = (0 until max(0, track.size - 1)).map { intArrayOf(it, it + 1) } + (if (closed && track.size > 1) listOf(intArrayOf(track.size - 1, 0)) else emptyList())
+    private val segCum: DoubleArray = DoubleArray(segs.size + 1).also { a -> segs.forEachIndexed { k, (p, q) -> a[k + 1] = a[k] + hypot(q.first - p.first, q.second - p.second) } }
+
     private var bufV = FloatArray(0); private var bufC = IntArray(0); private var bufT: FloatArray? = null
 
     private var colorExag = Double.NaN
@@ -202,6 +225,33 @@ class SceneRenderer(
     private fun shade(c: Int, k: Float): Int {
         fun ch(v: Int) = (v * k).toInt().coerceIn(0, 255)
         return (0xFF shl 24) or (ch((c shr 16) and 255) shl 16) or (ch((c shr 8) and 255) shl 8) or ch(c and 255)
+    }
+
+    /** Sutherland–Hodgman against zc = NEAR on one triangle (positions + optional uv), then fan-emits the projected result. */
+    private fun clipTri(
+        a: Int, b2: Int, c2: Int, color: Int, xc: FloatArray, yc: FloatArray, zc: FloatArray, uv: FloatArray?, p: Proj,
+        emit: (Float, Float, Float, Float, Float, Float, Int, Float, Float, Float, Float, Float, Float) -> Unit,
+    ) {
+        val idx = intArrayOf(a, b2, c2)
+        val px = ArrayList<FloatArray>(4)   // x, y, z, u, v
+        for (e in 0 until 3) {
+            val i0 = idx[e]; val i1 = idx[(e + 1) % 3]
+            val in0 = zc[i0] > NEAR; val in1 = zc[i1] > NEAR
+            fun v(i: Int) = floatArrayOf(xc[i], yc[i], zc[i], uv?.get(i * 2) ?: 0f, uv?.get(i * 2 + 1) ?: 0f)
+            if (in0) px.add(v(i0))
+            if (in0 != in1) {
+                val t = ((NEAR - zc[i0]) / (zc[i1] - zc[i0])).toFloat()
+                val v0 = v(i0); val v1 = v(i1)
+                px.add(FloatArray(5) { v0[it] + (v1[it] - v0[it]) * t })
+            }
+        }
+        if (px.size < 3) return
+        fun sxOf(v: FloatArray) = (p.cx + p.f * v[0] / v[2]).toFloat()
+        fun syOf(v: FloatArray) = (p.cy - p.f * v[1] / v[2]).toFloat()
+        for (k in 1 until px.size - 1) {
+            val v0 = px[0]; val v1 = px[k]; val v2 = px[k + 1]
+            emit(sxOf(v0), syOf(v0), sxOf(v1), syOf(v1), sxOf(v2), syOf(v2), color, v0[3], v0[4], v1[3], v1[4], v2[3], v2[4])
+        }
     }
 
     private fun emitPrism(
@@ -323,19 +373,23 @@ class SceneRenderer(
     fun render(
         cam: Camera3D, w: Float, h: Float, exag: Double, trackWidthM: Double = 14.0,
         trackColor: Int = 0xFFFF7A1A.toInt(), startColor: Int = 0xFFFFFFFF.toInt(),
+        road: RoadStyle = RoadStyle.HIGHLIGHT,
     ): Scene {
         ensureColors(exag)
         val p = proj(cam, w, h, exag); val b = p.b
         // projected grid vertices
         val sx = FloatArray(n * n); val sy = FloatArray(n * n); val ok = BooleanArray(n * n)
+        val vxc = FloatArray(n * n); val vyc = FloatArray(n * n); val vzc = FloatArray(n * n)   // camera-space, for near-plane clipping
         for (j in 0 until n) for (i in 0 until n) {
             val dx = mesh.x(i) - b.ex; val dy = mesh.y(j) - b.ey; val dz = wz(mesh.h(i, j).toDouble(), exag) - b.ez
             val zc = dx * b.fx + dy * b.fy + dz * b.fz
             val k = j * n + i
+            val xc = dx * b.rx + dy * b.ry + dz * b.rz; val yc = dx * b.ux + dy * b.uy + dz * b.uz
+            vxc[k] = xc.toFloat(); vyc[k] = yc.toFloat(); vzc[k] = zc.toFloat()
             if (zc > NEAR) {
                 ok[k] = true
-                sx[k] = (p.cx + p.f * (dx * b.rx + dy * b.ry + dz * b.rz) / zc).toFloat()
-                sy[k] = (p.cy - p.f * (dx * b.ux + dy * b.uy + dz * b.uz) / zc).toFloat()
+                sx[k] = (p.cx + p.f * xc / zc).toFloat()
+                sy[k] = (p.cy - p.f * yc / zc).toFloat()
             }
         }
         // back-to-front walk order along each axis (towards the camera cell)
@@ -349,14 +403,9 @@ class SceneRenderer(
         // ribbon segments → quads in screen space, bucketed after the last-drawn cell they touch
         val lift = max(2.0, 3.0 * exag)
         val half = trackWidthM / 2
-        class Quad(val sx: FloatArray, val sy: FloatArray, val color: Int, val start: Boolean)
+        class Quad(val sx: FloatArray, val sy: FloatArray, val color: Int, val start: Boolean, val plain: Boolean = false)
         val buckets = HashMap<Int, MutableList<Quad>>()
-        fun ribbon(a: Pair<Double, Double>, c: Pair<Double, Double>, scale: Double, color: Int, start: Boolean, cellIdx: IntArray) {
-            val dx = c.first - a.first; val dy = c.second - a.second
-            val l = sqrt(dx * dx + dy * dy); if (l < 1e-6) return
-            val nx = -dy / l * half * scale; val ny = dx / l * half * scale
-            val xs = doubleArrayOf(a.first + nx, c.first + nx, c.first - nx, a.first - nx)
-            val ys = doubleArrayOf(a.second + ny, c.second + ny, c.second - ny, a.second - ny)
+        fun addQuad(xs: DoubleArray, ys: DoubleArray, color: Int, start: Boolean, plain: Boolean, cellIdx: IntArray) {
             val qx = FloatArray(4); val qy = FloatArray(4)
             for (k in 0 until 4) {
                 val ddx = xs[k] - b.ex; val ddy = ys[k] - b.ey; val ddz = wz(mesh.heightAt(xs[k], ys[k]), exag) + lift - b.ez
@@ -367,16 +416,73 @@ class SceneRenderer(
             }
             var best = -1; var bestRank = -1
             for (c0 in cellIdx) { val ci0 = c0 % (n - 1); val cj0 = c0 / (n - 1); val r = rankI[ci0] * (n - 1) + rankJ[cj0]; if (r > bestRank) { bestRank = r; best = c0 } }
-            buckets.getOrPut(best) { ArrayList() }.add(Quad(qx, qy, color, start))
+            buckets.getOrPut(best) { ArrayList() }.add(Quad(qx, qy, color, start, plain))
         }
-        segs.forEachIndexed { k, (a, c) -> ribbon(a, c, 1.0, trackColor, false, segCells[k]) }
-        if (segs.isNotEmpty()) {
+        fun ribbon(a: Pair<Double, Double>, c: Pair<Double, Double>, scale: Double, color: Int, start: Boolean, cellIdx: IntArray) {
+            val dx = c.first - a.first; val dy = c.second - a.second
+            val l = sqrt(dx * dx + dy * dy); if (l < 1e-6) return
+            val nx = -dy / l * half * scale; val ny = dx / l * half * scale
+            addQuad(doubleArrayOf(a.first + nx, c.first + nx, c.first - nx, a.first - nx), doubleArrayOf(a.second + ny, c.second + ny, c.second - ny, a.second - ny), color, start, false, cellIdx)
+        }
+        /** Lateral strip [o0, o1] metres from the centreline over the part [t0, t1] of segment k, using mitred vertex normals. */
+        fun strip(k: Int, t0: Double, t1: Double, o0: Double, o1: Double, color: Int) {
+            val (ia, ib) = segVerts[k].let { it[0] to it[1] }
+            val pa = track[ia]; val pb = track[ib]; val na = vn[ia]; val nb = vn[ib]
+            fun px(t: Double, o: Double) = (pa.first + (pb.first - pa.first) * t) + (na[0] + (nb[0] - na[0]) * t) * o
+            fun py(t: Double, o: Double) = (pa.second + (pb.second - pa.second) * t) + (na[1] + (nb[1] - na[1]) * t) * o
+            addQuad(doubleArrayOf(px(t0, o0), px(t1, o0), px(t1, o1), px(t0, o1)), doubleArrayOf(py(t0, o0), py(t1, o0), py(t1, o1), py(t0, o1)), color, true, true, segCells[k])
+        }
+        if (road == RoadStyle.REALISTIC && segs.isNotEmpty()) {
+            val halfW = trackWidthM / 2
+            val asphalt = 0xFF36383D.toInt(); val line = 0xFFEDEDED.toInt(); val black = 0xFF121212.toInt()
+            val lw = max(0.18, trackWidthM * 0.022)
+            for (k in segs.indices) {
+                val (pa, pb) = segs[k]
+                val mx = (pa.first + pb.first) / 2 - b.ex; val my = (pa.second + pb.second) / 2 - b.ey
+                val len = segCum[k + 1] - segCum[k]
+                if (sqrt(mx * mx + my * my) < 130 && len > 4.0) {   // short pieces near the camera: no popping at the near plane
+                    val pieces = ceil(len / 4.0).toInt()
+                    for (q in 0 until pieces) strip(k, q.toDouble() / pieces, (q + 1.0) / pieces, -halfW, halfW, asphalt)
+                } else strip(k, 0.0, 1.0, -halfW, halfW, asphalt)
+            }
+            for (k in segs.indices) {
+                val (pa, pb) = segs[k]
+                val mx = (pa.first + pb.first) / 2 - b.ex; val my = (pa.second + pb.second) / 2 - b.ey
+                val dist = sqrt(mx * mx + my * my)
+                if (dist > 900) continue
+                val e = 0.35
+                strip(k, 0.0, 1.0, -halfW + e, -halfW + e + lw, line)
+                strip(k, 0.0, 1.0, halfW - e - lw, halfW - e, line)
+                val len = segCum[k + 1] - segCum[k]
+                if (dist < 300 && len > 0.5) {
+                    var s0 = 0.0
+                    while (s0 < len) {   // dashed centre line: 3 m paint / 6 m gap (phase from the track start)
+                        val s1 = min(len, s0 + 1.5)
+                        val phase = (segCum[k] + s0) % 9.0
+                        if (phase < 3.0) strip(k, s0 / len, s1 / len, -lw / 2, lw / 2, line)
+                        s0 = s1
+                    }
+                } else strip(k, 0.0, 1.0, -lw / 2, lw / 2, line)
+            }
+            // start / finish: 2 × 8 chequered squares across the first segment
+            val (ia, ib) = segVerts[0].let { it[0] to it[1] }
+            val len0 = segCum[1]
+            if (len0 > 4.0) {
+                val sq = min(1.8, len0 / 2 - 0.01)
+                for (r in 0 until 2) for (c in 0 until 8) {
+                    val o0 = -halfW + c * trackWidthM / 8; val o1 = o0 + trackWidthM / 8
+                    strip(0, r * sq / len0, (r + 1) * sq / len0, o0, o1, if ((r + c) % 2 == 0) line else black)
+                }
+            }
+        }
+        if (road == RoadStyle.HIGHLIGHT) segs.forEachIndexed { k, (a, c) -> ribbon(a, c, 1.0, trackColor, false, segCells[k]) }
+        if (road == RoadStyle.HIGHLIGHT && segs.isNotEmpty()) {
             val (a, c) = segs[0]; val dx = c.first - a.first; val dy = c.second - a.second; val l = sqrt(dx * dx + dy * dy)
             if (l > 1e-6) ribbon(a, a.first + dx / l * 10 to a.second + dy / l * 10, 2.2, startColor, true, segCells[0])
         }
 
         val extra = buckets.values.sumOf { it.size }
-        val triCap = (cells + extra) * 2 + prismTriTotal
+        val triCap = cells * 4 + extra * 2 + prismTriTotal
         if (bufV.size < triCap * 6) { bufV = FloatArray(triCap * 6); bufC = IntArray(triCap * 3); bufT = null }
         if (texture != null && bufT == null) bufT = FloatArray(triCap * 6)
         val verts = bufV; val colors = bufC; val texs = if (texture != null) bufT else null
@@ -400,6 +506,12 @@ class SceneRenderer(
         val white = 0xFFFFFFFF.toInt()
         for (i in oi) for (j in oj) {
             val k00 = j * n + i; val k10 = k00 + 1; val k01 = k00 + n; val k11 = k01 + 1
+            if (!(ok[k00] && ok[k10] && ok[k01] && ok[k11]) && (ok[k00] || ok[k10] || ok[k01] || ok[k11])) {
+                // some vertices behind the camera: clip each triangle against the near plane instead of dropping the cell
+                val c = cellColors[j * (n - 1) + i]
+                clipTri(k00, k10, k11, c, vxc, vyc, vzc, vu, p, ::emit)
+                clipTri(k00, k11, k01, c, vxc, vyc, vzc, vu, p, ::emit)
+            }
             if (ok[k00] && ok[k10] && ok[k01] && ok[k11]) {
                 val minX = min(min(sx[k00], sx[k10]), min(sx[k01], sx[k11])); val maxX = max(max(sx[k00], sx[k10]), max(sx[k01], sx[k11]))
                 val minY = min(min(sy[k00], sy[k10]), min(sy[k01], sy[k11])); val maxY = max(max(sy[k00], sy[k10]), max(sy[k01], sy[k11]))
@@ -416,7 +528,7 @@ class SceneRenderer(
             }
             buckets[j * (n - 1) + i]?.forEach { q ->
                 val tp = if (q.start) texture?.startPx else texture?.trackPx
-                val col = if (texture != null) white else q.color
+                val col = if (texture != null && !q.plain) white else q.color
                 val u = tp?.first ?: 0f; val v = tp?.second ?: 0f
                 emit(q.sx[0], q.sy[0], q.sx[1], q.sy[1], q.sx[2], q.sy[2], col, u, v, u, v, u, v)
                 emit(q.sx[0], q.sy[0], q.sx[2], q.sy[2], q.sx[3], q.sy[3], col, u, v, u, v, u, v)

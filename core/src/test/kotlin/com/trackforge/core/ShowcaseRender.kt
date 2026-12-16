@@ -70,7 +70,7 @@ class ShowcaseRender {
 
         val renderer = SceneRenderer(mesh, track, true, null, buildings, listOf(lake, wood1, wood2), trees, lamps)
         fun shot(name: String, cam: Camera3D, w: Int, h: Int, exag: Double, trackW: Double) {
-            val sc = renderer.render(cam, w.toFloat(), h.toFloat(), exag, trackW)
+            val sc = renderer.render(cam, w.toFloat(), h.toFloat(), exag, trackW, road = RoadStyle.REALISTIC)
             val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics()
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g.paint = java.awt.GradientPaint(0f, 0f, java.awt.Color(120, 168, 214), 0f, h * 0.55f, java.awt.Color(218, 232, 244)); g.fillRect(0, 0, w, h)
@@ -82,12 +82,16 @@ class ShowcaseRender {
             javax.imageio.ImageIO.write(img, "png", java.io.File(dir, name))
         }
         java.io.File(dir).mkdirs()
-        shot("vue_aerienne.png", Camera3D(25.0, 34.0, 4300.0, 50.0), 1600, 900, 2.2, 26.0)
+        shot("vue_aerienne.png", Camera3D(25.0, 34.0, 4300.0, 50.0), 1600, 900, 2.2, 18.0)
         // low view along the track
         val k = 36; val p = track[k]; val q = track[k + 4]
         val az = Math.toDegrees(atan2(-(q.first - p.first), q.second - p.second))
-        shot("vue_survol.png", Camera3D(az, 9.0, 150.0, 70.0, p.first, p.second, 2.5), 1600, 900, 1.0, 12.0)
-        shot("vue_village.png", Camera3D(200.0, 24.0, 520.0, 55.0, 130.0, 830.0, 4.0), 1600, 900, 1.0, 12.0)
+        shot("vue_survol.png", Camera3D(az, 9.0, 150.0, 70.0, p.first, p.second, 2.5), 1600, 900, 1.0, 8.0)
+        shot("vue_village.png", Camera3D(200.0, 24.0, 520.0, 55.0, 130.0, 830.0, 4.0), 1600, 900, 1.0, 8.0)
+        // start / finish line seen from behind, low
+        val s0 = track[0]; val s1 = track[1]; val dl = hypot(s1.first - s0.first, s1.second - s0.second)
+        val ux = (s1.first - s0.first) / dl; val uy = (s1.second - s0.second) / dl
+        shot("vue_depart.png", Camera3D(Math.toDegrees(atan2(-ux, uy)), 16.0, 38.0, 62.0, s0.first + ux * 14, s0.second + uy * 14, 1.2), 1600, 900, 1.0, 8.0)
         println("SHOWCASE: ${buildings.size} bâtiments, ${trees.size} arbres, ${lamps.size} lampadaires, circuit ${track.zipWithNext { a, b -> hypot(a.first - b.first, a.second - b.second) }.sum().roundToInt()} m")
     }
 }

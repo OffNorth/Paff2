@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.5.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.6.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -191,3 +191,9 @@ Non réalisé : traduction anglaise (toutes les chaînes sont écrites en dur en
 - **Vue 3D** : arbres (`natural=tree` : tronc + couronne conique ; hauteur OSM sinon 8 m **par défaut**) et lampadaires (`highway=street_lamp` : mât + lanterne ; hauteur OSM sinon 5 m **par défaut**), max 3000 / 1500 les plus proches. Seuls les éléments individuellement cartographiés dans OSM existent : une forêt ou un parc non détaillé n'a pas d'arbres générés (la forêt apparaît comme zone verte).
 - **Export BeamNG** : `scenery_placements.json` contient aussi `trees` et `streetLamps` (position locale, altitude, hauteur, hauteur connue ou non) pour les instancier avec les assets du jeu (à nommer dans `asset_mapping.template.json`, non devinés).
 - Cache OSM : nouveau format (les anciens fichiers « bâtiments » sont ignorés et retéléchargés).
+
+## Nouveautés v0.6.0 — vraie route en 3D
+
+Dans « Relief 3D réel », le tracé orange est remplacé par une route : bitume sombre, lignes de rive blanches, ligne centrale en pointillés et ligne d'arrivée à damier. Le chip « Route réaliste » permet de revenir au tracé surligné. De loin, la route est élargie pour rester visible. Les triangles qui passent derrière la caméra sont désormais découpés au lieu d'être supprimés (plus de trous au sol en vue de survol).
+
+Limites : la largeur vient du réglage du circuit (pas de la largeur OSM), les lignes sont dessinées de façon uniforme (pas de marquages réels OSM), et le rendu n'a été vérifié ici que sur des images de synthèse, pas sur téléphone.

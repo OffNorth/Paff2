@@ -299,3 +299,16 @@ class TreeLampTests {
         assertTrue(pl.contains("\"trees\"") && pl.contains("\"streetLamps\"") && pl.contains("osmNodeId"))
     }
 }
+
+class RealisticRoadTests {
+    @Test fun realisticRoadAddsMarkingsAndStaysFinite() {
+        val mesh = TerrainMesh(8, 4000.0, 4000.0, FloatArray(64) { 100f }, 100f, 100f, TestNetworks.ORIGIN)
+        val track = listOf(-1000.0 to -1000.0, 1000.0 to -900.0, 1100.0 to 1000.0, -900.0 to 900.0)
+        val r = SceneRenderer(mesh, track, true)
+        val cam = Camera3D(30.0, 40.0, 2500.0)
+        val a = r.render(cam, 800f, 600f, 1.0, 8.0, 0xFFFF6A00.toInt(), 0xFF00E5FF.toInt(), RoadStyle.HIGHLIGHT)
+        val b = r.render(cam, 800f, 600f, 1.0, 8.0, 0xFFFF6A00.toInt(), 0xFF00E5FF.toInt(), RoadStyle.REALISTIC)
+        assertTrue(b.vertexCount > a.vertexCount)
+        for (i in 0 until b.vertexCount * 2) assertTrue(b.verts[i].isFinite())
+    }
+}
