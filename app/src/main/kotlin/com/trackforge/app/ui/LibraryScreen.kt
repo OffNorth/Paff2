@@ -73,7 +73,7 @@ fun ExportDialog(vm: AppViewModel, c: Circuit, onClose: () -> Unit) {
                     Checkbox(vm.beamFakeScenery, { vm.beamFakeScenery = it })
                     Text("BeamNG : décor fictif si OSM n'en a pas (stands, tribune, arbres, lampadaires, maisons — marqué FICTIF)", style = MaterialTheme.typography.bodySmall)
                 }
-                Text("BeamNG : avec « inclure relief », l'archive contient un niveau complet (terrain .ter, route lissée posée sur le terrain, décor, ciel, point de départ) — expérimental, jamais testé dans le jeu par TrackForge. Sans relief : pas de sol, donc pas jouable. Arbres et lampadaires = modèles de base du jeu (chemins non vérifiés), bâtiments = .dae générés. Installation : README_BEAMNG.txt dans l'archive.",
+                Text("BeamNG : avec « inclure relief », l'archive contient un niveau complet (terrain .ter, route lissée posée sur le terrain, décor, ciel, point de départ) — expérimental, jamais testé dans le jeu par TrackForge. Sans relief : pas de sol, donc pas jouable. Route, arbres, lampadaires et bâtiments = modèles 3D et textures générés par TrackForge et inclus dans l'archive (aucun asset du jeu requis). Installation : README_BEAMNG.txt dans l'archive.",
                     style = MaterialTheme.typography.labelSmall, color = Muted)
             }
         })

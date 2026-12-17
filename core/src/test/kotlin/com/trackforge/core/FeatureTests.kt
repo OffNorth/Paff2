@@ -446,7 +446,10 @@ class BeamLevelSceneryTests {
         for ((k, v) in items) {
             val o = v.jsonObject
             assertEquals("ForestItemData", o["class"]!!.jsonPrimitive.content); assertEquals(k, o["internalName"]!!.jsonPrimitive.content)
-            assertTrue(o["shapeFile"]!!.jsonPrimitive.content.startsWith("/levels/") && o["shapeFile"]!!.jsonPrimitive.content.endsWith(".dae"))
+            val sf = o["shapeFile"]!!.jsonPrimitive.content
+            assertTrue(sf.startsWith("/levels/trackforge_") && sf.endsWith(".dae"), sf)
+            // the shape is shipped in the archive
+            assertTrue(files.keys.any { it.endsWith(sf.removePrefix("/")) }, "missing $sf")
         }
         // .forest4.json: line-delimited, type matches an internalName, scalar scale, 9-number rotation
         val forestFiles = files.filterKeys { it.contains("/forest/") && it.endsWith(".forest4.json") }
@@ -465,19 +468,32 @@ class BeamLevelSceneryTests {
         assertTrue(mg.contains("trackforge_roads") && mg.contains("trackforge_scenery") && mg.contains("\"Forest\""))
         val scen = file("main/MissionGroup/trackforge_scenery/items.level.json").lines().filter { it.isNotBlank() }
         scen.forEach { kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject }
-        assertTrue(scen.any { it.contains("pole_light_double.dae") } && scen.any { it.contains("trackforge/buildings.dae") })
+        assertTrue(scen.any { it.contains("trackforge/tf_lamp.dae") } && scen.any { it.contains("trackforge/buildings.dae") })
+        // every shapeName / material referenced exists in the archive
+        val roadsFile = file("main/MissionGroup/trackforge_roads/items.level.json")
+        assertTrue(roadsFile.contains("DecalRoad") && roadsFile.contains("trackforge/road.dae"))
+        for (l in (scen + roadsFile.lines()).filter { it.contains("shapeName") }) {
+            val sn = Json.parseToJsonElement(l).jsonObject["shapeName"]!!.jsonPrimitive.content
+            assertTrue(files.keys.any { it.endsWith(sn.removePrefix("/")) }, "missing $sn")
+        }
+        val mats = Json.parseToJsonElement(file("art/shapes/trackforge/main.materials.json")).jsonObject
+        for (m in listOf("tf_asphalt", "tf_wall", "tf_roof", "tf_leaves", "tf_bark", "tf_metal")) {
+            val st = mats[m]!!.jsonObject["Stages"]!!.jsonArray[0].jsonObject["baseColorMap"]!!.jsonPrimitive.content
+            assertTrue(files.keys.any { it.endsWith(st.removePrefix("/")) }, "texture $st")
+        }
+        assertTrue(Regex("\"material\":\"tf_asphalt\"").containsMatchIn(roadsFile))
         // COLLADA parses as XML and triangle counts match the index lists
         val dae = file("art/shapes/trackforge/buildings.dae")
         val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(dae.byteInputStream())
         val tris = doc.getElementsByTagName("triangles")
-        assertEquals(2, tris.length)
+        assertEquals(2, tris.length)   // walls + roofs
         for (i in 0 until tris.length) {
             val el = tris.item(i) as org.w3c.dom.Element
             val count = el.getAttribute("count").toInt()
             val idx = el.getElementsByTagName("p").item(0).textContent.trim().split(" ").size
-            assertEquals(count * 3 * 2, idx)
+            assertEquals(count * 3 * 3, idx)   // vertex, normal, uv per corner
         }
-        kotlinx.serialization.json.Json.parseToJsonElement(file("main.materials.json"))
+        for (name in listOf("road.dae", "tf_lamp.dae")) javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file(name).byteInputStream())
     }
 }
 

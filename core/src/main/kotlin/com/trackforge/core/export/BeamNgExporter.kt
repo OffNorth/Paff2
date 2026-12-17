@@ -86,19 +86,21 @@ object BeamNgExporter {
         })
         addFile("data/road_mesh.obj", roadMeshObj(rx, ry, rz.map { it + 0.03 }, width, c.name))
         val nodes = buildJsonArray { rx.indices.forEach { i -> add(buildJsonArray { add(rx[i]); add(ry[i]); add(rz[i]); add(width) }) } }
-        addFile("levels/$id/main/MissionGroup/trackforge_roads/items.level.json", line(buildJsonObject {
+        val decalRoad = line(buildJsonObject {
             put("name", "trackforge_${slug(c.name)}")
             put("internalName", "trackforge_road")
             put("class", "DecalRoad")
             put("persistentId", UUID.nameUUIDFromBytes(c.id.toByteArray()).toString())
             put("__parent", "trackforge_roads")
             put("position", arr(rx[0], ry[0], rz[0]))
-            put("material", "road_asphalt_2lane")
+            // TrackForge's own material (defined in art/shapes/trackforge/main.materials.json): no dependency on stock names.
+            // The decal lies on the terrain, under the road mesh; it gives BeamNG's AI/navigation a road graph.
+            put("material", "tf_asphalt"); put("textureLength", BeamNgLevelScenery.ROAD_TEX_LENGTH_M)
             put("improvedSpline", true)
-            put("overObjects", true)
+            put("overObjects", false)
             put("drivability", 1.0)
             put("nodes", nodes)
-        }))
+        })
         addFile("data/terrain_request.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("note", "Emprise (WGS84) du terrain du niveau. Pour un relief plus fin que celui fourni, télécharger un MNT (IGN RGE ALTI, Copernicus GLO-30…) sur cette zone.")
             put("south", tb.south); put("west", tb.west); put("north", tb.north); put("east", tb.east)
@@ -166,7 +168,8 @@ object BeamNgExporter {
         val allFake = anyScenery && listOf(bSrc, lSrc).all { it != "OSM" } && osmT.isEmpty() && woodTrees.isEmpty() && features?.areas.isNullOrEmpty()
         val sceneryLabel = buildJsonObject { put("buildings", bSrc); put("trees", tSrc); put("streetLamps", lSrc) }
         if (anyScenery) addScenery(files, root, scenery, loc, ground, if (allFake) "FICTIF" else if (fake != null) "MIXTE" else "OSM")
-        val lvl = if (anyScenery) BeamNgLevelScenery.write(files, root, id, scenery, loc, ground, c.id.hashCode().toLong(), fake = bSrc == "FICTIF") else null
+        val lvl = BeamNgLevelScenery.write(files, root, id, scenery, loc, ground, c.id.hashCode().toLong(), fake = bSrc == "FICTIF", road = Triple(rx, ry, rz), roadWidth = width)
+        addFile("levels/$id/main/MissionGroup/trackforge_roads/items.level.json", decalRoad + lvl.roadItem)
 
         // ---------------- level structure
         fun simGroup(name: String, parent: String?) = buildJsonObject { put("class", "SimGroup"); put("name", name); if (parent != null) put("__parent", parent) }
@@ -175,8 +178,8 @@ object BeamNgExporter {
         addFile("levels/$id/main/items.level.json", line(simGroup("MissionGroup", null)))
         addFile("levels/$id/main/MissionGroup/items.level.json", buildString {
             for (g in listOf("PlayerDropPoints", "Sky", "trackforge_roads")) append(line(simGroup(g, "MissionGroup")))
-            if (lvl != null && lvl.sceneryItems.isNotEmpty()) append(line(simGroup("trackforge_scenery", "MissionGroup")))
-            lvl?.forestObject?.let { append(line(it)) }
+            if (lvl.sceneryItems.isNotEmpty()) append(line(simGroup("trackforge_scenery", "MissionGroup")))
+            lvl.forestObject?.let { append(line(it)) }
             if (grid != null && maxH != null) append(line(buildJsonObject {
                 put("class", "TerrainBlock"); put("name", "theTerrain"); put("__parent", "MissionGroup")
                 put("terrainFile", "/levels/$id/theTerrain.ter"); put("materialTextureSet", "tf_TerrainMaterialTextureSet")
@@ -207,7 +210,7 @@ object BeamNgExporter {
                 put("latitude", origin.lat); put("longitude", origin.lon)
             }))
         })
-        if (lvl != null && lvl.sceneryItems.isNotEmpty()) addFile("levels/$id/main/MissionGroup/trackforge_scenery/items.level.json", lvl.sceneryItems)
+        if (lvl.sceneryItems.isNotEmpty()) addFile("levels/$id/main/MissionGroup/trackforge_scenery/items.level.json", lvl.sceneryItems)
         addFile("levels/$id/info.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("title", c.name)
             put("description", "Généré par TrackForge depuis OpenStreetMap" + (if (grid != null) " et un relief réel" else "") + ". Niveau expérimental, non testé dans le jeu par TrackForge.")
@@ -216,11 +219,14 @@ object BeamNgExporter {
             put("defaultSpawnPointName", "spawn_default")
             put("spawnPoints", buildJsonArray { add(buildJsonObject { put("objectname", "spawn_default"); put("translationId", "Départ du circuit") }) })
         }))
-        if (lvl != null) addFile("data/beamng_assets.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("warning", BeamNgAssets.SOURCE + " Si un modèle manque dans ta version du jeu : modifier shapeFile dans levels/$id/art/forest/managedItemData.json (arbres) ou shapeName dans main/MissionGroup/trackforge_scenery/items.level.json (lampadaires).")
-            put("trees", buildJsonArray { BeamNgAssets.TREES.filter { it.name in lvl.typesUsed }.forEach { t -> add(buildJsonObject { put("forestItem", t.name); put("shapeFile", t.path); put("refHeightM", t.heightM) }) } })
-            put("streetLamp", BeamNgAssets.LAMP.path)
-            put("buildings", "Pas de bâtiment générique de base identifié de façon fiable : modèle COLLADA généré par TrackForge (art/shapes/trackforge/buildings.dae, toits plats, matériaux tf_wall / tf_roof)")
+        addFile("data/beamng_assets.json", prettyJson.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("used", "Modèles et textures générés par TrackForge, inclus dans le niveau (levels/$id/art/shapes/trackforge/) : route, sapin, feuillu, lampadaire, bâtiments. Aucun nom d'asset du jeu n'est requis.")
+            put("forestItems", buildJsonArray { lvl.typesUsed.forEach { add(it) } })
+            put("optionalStockTrees", buildJsonObject {
+                put("note", "Pour essayer les vrais arbres du jeu : remplacer shapeFile dans levels/$id/art/forest/managedItemData.json par un de ces chemins. " + BeamNgAssets.SOURCE)
+                put("paths", buildJsonArray { BeamNgAssets.TREES.forEach { add(it.path) } })
+            })
+            put("optionalStockStreetLamp", BeamNgAssets.LAMP.path + " (non vérifié)")
             put("counts", buildJsonObject { put("trees", lvl.treeCount); put("streetLamps", lvl.lampCount); put("buildings", lvl.buildingCount) })
             put("sources", sceneryLabel)
         }))
@@ -228,7 +234,7 @@ object BeamNgExporter {
             add("validation en jeu : rien n'a été chargé dans BeamNG par TrackForge")
             if (grid == null) add("terrain : aucun relief téléchargé — utiliser « inclure relief » dans l'appli (sinon pas de sol)")
             else add("terrain .ter : format documenté, mais ordre des lignes et codage des noms de matériaux supposés (Torque3D) — si le sol est faux, importer data/heightmap_16bit.png dans le World Editor")
-            if (anyScenery) add("décor : arbres (Forest) et lampadaires (TSStatic) = modèles de base BeamNG dont les chemins n'ont pas été vérifiés dans le jeu (voir data/beamng_assets.json) ; bâtiments = modèle .dae généré, toits plats")
+            add("modèles : simples (low-poly) générés par TrackForge ; arbres sans collision")
             add("textures : sol en couleur unie (herbe), pas de textures de détail")
             if (zSource == null) add("altitude de la route")
         }
@@ -270,9 +276,10 @@ object BeamNgExporter {
 
             Contenu :
               levels/$id/theTerrain.ter       terrain (${grid?.size ?: 0}×${grid?.size ?: 0}, ${grid?.spacing?.let { n(it) } ?: "-"} m entre points), herbe unie
-              levels/$id/main/...             route (DecalRoad lissée), décor, ciel, point de départ (spawn_default)
-              levels/$id/art/forest/          arbres = modèles de base du jeu (chemins non vérifiés, voir data/beamng_assets.json)
-              levels/$id/art/shapes/trackforge/  bâtiments en .dae générés (toits plats)
+              levels/$id/main/...             route (maillage 3D texturé + DecalRoad), décor, ciel, point de départ (spawn_default)
+              levels/$id/art/shapes/trackforge/  modèles .dae + textures + main.materials.json générés par TrackForge :
+                                              route, sapin, feuillu, lampadaire, bâtiments (aucun asset du jeu requis)
+              levels/$id/art/forest/, forest/ la forêt (arbres TrackForge)
               data/centerline_smooth_local.csv  axe lissé ; data/road_mesh.obj ruban de route ; data/centerline_local.csv axe OSM brut
               data/heightmap_16bit.png        le même relief en image (avec la route intégrée)
               data/buildings.obj, data/scenery_placements.json  décor en formats ouverts
@@ -280,6 +287,10 @@ object BeamNgExporter {
 
             Décor : bâtiments ${bSrc}, arbres ${tSrc}, lampadaires ${lSrc}.
             FICTIF = inventé par TrackForge, ne représente pas le lieu réel.
+
+            EN CAS DE PROBLÈME : ouvrir la console du jeu (touche ² ou ~) ou le fichier beamng.log du dossier utilisateur
+            (en général %LOCALAPPDATA%\BeamNG.drive\<version>\beamng.log) et chercher « trackforge » : les lignes
+            d'erreur disent quel fichier manque ou ne se charge pas.
         """.trimIndent() + "\n")
         return files
     }

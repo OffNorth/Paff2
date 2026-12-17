@@ -6,7 +6,7 @@ Application Android (Kotlin + Jetpack Compose + MapLibre) qui transforme de **vr
 
 ## Installer l'APK
 
-`dist/TrackForge-0.9.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
+`dist/TrackForge-0.10.0.apk` (≈ 32 Mo, arm64 + armv7, Android 8.0+).
 Autorisez l'installation depuis une source inconnue, puis installez. L'APK est signé avec la clé de debug Android : suffisant pour l'installer, pas pour publier sur le Play Store (voir [Signer pour publier](#signer-pour-publier)).
 
 ## Compiler
@@ -237,3 +237,21 @@ Avec « inclure relief », l'archive contient maintenant un **niveau complet** :
 Points **non vérifiés** (TrackForge n'a pas le jeu) : rien n'a été chargé dans BeamNG. Deux détails du `.ter` ne sont pas donnés par la documentation et sont repris de Torque3D, le moteur d'origine : l'ordre des lignes (du sud au nord) et le codage des noms de matériaux. Si le sol apparaît faux, il suffit d'importer `data/heightmap_16bit.png` dans le World Editor ; les réglages sont dans `data/heightmap.json`.
 
 L'export se prépare maintenant en arrière-plan, avec un indicateur dans la fenêtre « Exporter ». Un niveau avec terrain prend environ 0,7 s sur PC et plusieurs secondes sur téléphone ; avant, l'appli se figeait pendant ce temps.
+
+## Nouveautés v0.10.0 — route et décor visibles dans BeamNG
+
+Retour de test dans BeamNG : la route ne s'affichait pas et il manquait du décor. Les causes les plus probables, puisque TrackForge ne peut pas lancer le jeu :
+- Le DecalRoad utilisait un matériau du jeu au nom deviné (`road_asphalt_2lane`).
+- Les arbres et le lampadaire pointaient vers des modèles du jeu repris d'un mod, non vérifiés.
+- Les matériaux des bâtiments utilisaient un champ (`diffuseColor`) absent de la documentation actuelle.
+
+Désormais, **tout ce que le niveau affiche est généré par TrackForge et inclus dans l'archive** (`levels/<id>/art/shapes/trackforge/`) :
+- **Route = maillage 3D** (`road.dae`) : bitume texturé avec lignes de rive blanches et ligne centrale pointillée, 4 cm au-dessus du terrain, avec collision et bords descendant de 0,6 m pour qu'aucun trou n'apparaisse. Le DecalRoad reste en dessous, pour la navigation de l'IA, avec ce même matériau.
+- **Arbres** : un sapin et un feuillu simples (`tf_tree_conifer.dae`, `tf_tree_broadleaf.dae`), placés en forêt BeamNG. Ils n'ont pas de collision.
+- **Lampadaires** : un modèle de 8 m dont le bras est tourné vers la route.
+- **Bâtiments** : murs et toits texturés.
+- **Matériaux** au format v1.5 documenté (`main.materials.json`, `Stages[0].baseColorMap`), avec des textures PNG générées.
+- Les chemins des arbres du jeu restent listés dans `data/beamng_assets.json`, pour qui veut les essayer.
+- `README_BEAMNG.txt` explique où lire les erreurs (console, `beamng.log`).
+
+Vérifié ici : tous les fichiers référencés existent dans l'archive, et les `.dae` se lisent avec pycollada (UV présentes, faces orientées vers l'extérieur). **Toujours pas vérifié dans le jeu.**
